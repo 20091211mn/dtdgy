@@ -32,6 +32,11 @@ jobs:
           fi
       - name: Run tests
         run: godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0
+      - name: UI smoke test
+        run: |
+          godot --headless --path . --script res://tests/smoke_ui.gd 2>&1 | tee smoke.log; code=${PIPESTATUS[0]}
+          if grep -E "SCRIPT ERROR|Parse Error" smoke.log; then echo "::error::runtime script errors"; exit 1; fi
+          exit $code
 
   build:
     needs: test
