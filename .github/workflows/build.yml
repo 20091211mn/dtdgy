@@ -13,7 +13,28 @@ env:
   GODOT_CHANNEL: "stable"
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot
+        run: |
+          set -e
+          V="${GODOT_VERSION}-${GODOT_CHANNEL}"
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot-builds/releases/download/${V}/Godot_v${V}_linux.x86_64.zip"
+          unzip -q godot.zip
+          sudo mv "Godot_v${V}_linux.x86_64" /usr/local/bin/godot
+      - name: Import and check scripts
+        run: |
+          godot --headless --import 2>&1 | tee import.log || true
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script" import.log; then
+            echo "::error::GDScript errors found"; exit 1
+          fi
+      - name: Run tests
+        run: godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

@@ -269,7 +269,7 @@ func _is_sacrifice(b: ChessBoard, m: int) -> bool:
 	var pt := absi(b.sq[f])
 	if pt == ChessBoard.PAWN or pt == ChessBoard.KING:
 		return false
-	var captured := VAL[absi(b.sq[t])]
+	var captured: int = VAL[absi(b.sq[t])]
 	var u := b.make(m)
 	var attacker := b.min_attacker(t, b.turn)
 	var defended := b.is_attacked(t, -b.turn)
