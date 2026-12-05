@@ -54,6 +54,11 @@ jobs:
           git config user.name "ci"; git config user.email "ci@example.com"
           git add -A && git commit -qm "screenshots for ${GITHUB_SHA}"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" ci-screenshots
+      - name: Boot/update smoke test
+        run: |
+          godot --headless --path . --script res://tests/boot_smoke.gd 2>&1 | tee boot.log || true
+          if grep -E "SCRIPT ERROR|Parse Error" boot.log; then echo "::error::boot script errors"; exit 1; fi
+          grep -q "BOOT OK" boot.log
       - name: UI smoke test
         run: |
           godot --headless --path . --script res://tests/smoke_ui.gd 2>&1 | tee smoke.log || true
@@ -114,6 +119,12 @@ jobs:
           echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
           echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
 
+      - name: Stamp build numbers
+        run: |
+          sed -i "s/const APP_BUILD := 0/const APP_BUILD := ${GITHUB_RUN_NUMBER}/" scripts/appinfo.gd
+          sed -i "s/const CONTENT_BUILD := 0/const CONTENT_BUILD := ${GITHUB_RUN_NUMBER}/" scripts/content_version.gd
+          grep -n "BUILD :=" scripts/appinfo.gd scripts/content_version.gd
+
       - name: Import project
         run: |
           godot --headless --import || true
@@ -128,6 +139,29 @@ jobs:
             Windows)  godot --headless --export-release "Windows" build/windows/Chess.exe ;;
           esac
           ls -la build/*
+
+      - name: Export update pack
+        run: |
+          set -e
+          mkdir -p build/update dist
+          case "${{ matrix.preset }}" in
+            Android) godot --headless --export-pack "AndroidUpdate" build/update/update-android.pck; cp build/update/update-android.pck dist/ ;;
+            Windows) godot --headless --export-pack "WindowsUpdate" build/update/update-windows.pck; cp build/update/update-windows.pck dist/ ;;
+          esac
+          ls -la build/update
+
+      - name: Verify update pack
+        run: |
+          set -e
+          PCK=$(ls build/update/*.pck)
+          grep -aq "content_version" "$PCK" || { echo "content_version missing from pack"; exit 1; }
+          if grep -aqE "scripts/boot|scenes/boot|appinfo" "$PCK"; then echo "boot/appinfo must not be inside the pack"; exit 1; fi
+          if [ "${{ matrix.preset }}" = "Windows" ]; then
+            cp "$PCK" /tmp/test.pck
+            git checkout scripts/content_version.gd
+            UPDATE_PCK=/tmp/test.pck EXPECT_BUILD=${GITHUB_RUN_NUMBER} godot --headless --path . --script res://tests/pack_test.gd 2>&1 | tee pack.log || true
+            grep -q "PACKTEST OK" pack.log
+          fi
 
       - name: Package
         run: |
@@ -159,6 +193,10 @@ jobs:
           mkdir -p "$HOME/Library/Application Support/Godot/export_templates"
           unzip -q templates.tpz -d tpl
           mv tpl/templates "$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.${GODOT_CHANNEL}"
+      - name: Stamp build numbers
+        run: |
+          sed -i '' "s/const APP_BUILD := 0/const APP_BUILD := ${GITHUB_RUN_NUMBER}/" scripts/appinfo.gd
+          sed -i '' "s/const CONTENT_BUILD := 0/const CONTENT_BUILD := ${GITHUB_RUN_NUMBER}/" scripts/content_version.gd
       - name: Export Xcode project
         run: |
           G="$PWD/Godot.app/Contents/MacOS/Godot"
@@ -187,13 +225,38 @@ jobs:
     runs-on: ubuntu-latest
     if: always() && (needs.build.result == 'success' || needs.build.result == 'failure')
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Generate version.json
+        env:
+          RUN: ${{ github.run_number }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          n = int(os.environ["RUN"])
+          repo = os.environ["GITHUB_REPOSITORY"]
+          cfg = json.load(open("update_config.json"))
+          out = {"build": n, "min_app_build": int(cfg.get("min_app_build", 0))}
+          for key, fname in (("mobile", "update-android.pck"), ("windows", "update-windows.pck")):
+              path = os.path.join("dist", fname)
+              if os.path.exists(path):
+                  data = open(path, "rb").read()
+                  out[key] = {
+                      "file": fname,
+                      "url": f"https://github.com/{repo}/releases/download/build-{n}/{fname}",
+                      "sha256": hashlib.sha256(data).hexdigest(),
+                      "size": len(data),
+                  }
+          json.dump(out, open("dist/version.json", "w"), indent=2)
+          print(json.dumps(out, indent=2))
+          PY
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: Build ${{ github.run_number }}
+          make_latest: true
           files: dist/*

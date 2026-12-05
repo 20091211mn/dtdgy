@@ -104,6 +104,7 @@ func _ready() -> void:
 	Net.connect_failed.connect(func(r): _toast(tr("Connection failed") + ": " + r))
 	_show("menu")
 	_relayout()
+	AppInfo.mark_ok()
 
 
 func _process(delta: float) -> void:
@@ -241,6 +242,17 @@ func _build_menu() -> void:
 	v.add_child(_btn("Host Bluetooth game", func(): _open_lobby("host_bt")))
 	v.add_child(_btn("Join Bluetooth game", func(): _open_lobby("join_bt")))
 	v.add_child(_btn("English / العربية", _toggle_language))
+	v.add_child(_btn("Check for updates", _manual_update))
+	var ver := Label.new()
+	ver.text = "Build %d" % AppInfo.current_build()
+	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ver.modulate = Color(1, 1, 1, 0.45)
+	v.add_child(ver)
+
+
+func _manual_update() -> void:
+	Engine.set_meta("manual_update", true)
+	get_tree().change_scene_to_file("res://scenes/boot.tscn")
 
 
 func _toggle_language() -> void:

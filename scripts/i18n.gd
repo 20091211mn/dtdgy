@@ -5,6 +5,7 @@ extends RefCounted
 static var language := "en"
 
 const AR := {
+	"Check for updates": "التحقق من التحديثات",
 	"Accuracy": "الدقة",
 	"Searching...": "جارٍ البحث...",
 	"Brilliant": "رائعة",

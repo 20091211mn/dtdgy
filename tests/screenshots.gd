@@ -33,6 +33,14 @@ func _run() -> void:
 	var t := OS.get_environment("SHOT_TAG")
 	if t != "":
 		tag = t
+	Engine.set_meta("boot_demo", true)
+	var boot: Node = load("res://scenes/boot.tscn").instantiate()
+	root.add_child(boot)
+	await _frames(6)
+	await _shot("0_boot")
+	boot.queue_free()
+	Engine.remove_meta("boot_demo")
+	await _frames(3)
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await _frames(10)

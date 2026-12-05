@@ -8,7 +8,7 @@ config_version=5
 
 config/name="Chess"
 config/description="Online/LAN/Bluetooth chess with chess.com-style move classification"
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://scenes/boot.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
 config/icon="res://icon.svg"
 
