@@ -677,7 +677,7 @@ func _relayout() -> void:
 		side.custom_minimum_size = Vector2.ZERO
 		side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	else:
-		var bs := maxf(lsz.y - top - bottom - 2.0 * 64.0 - 12.0, 200.0)
+		var bs := maxf(lsz.y - top - bottom - 2.0 * 78.0 - 12.0, 200.0)
 		board_area.custom_minimum_size = Vector2(bs + 36.0, bs)
 		board_col.custom_minimum_size = Vector2(bs + 36.0, 0)
 		board_col.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
