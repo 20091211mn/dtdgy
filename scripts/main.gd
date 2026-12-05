@@ -660,8 +660,9 @@ func _relayout() -> void:
 	_set_margins(game_root, m, top, m, bottom)
 	_set_margins(menu_root, 16.0, top + 8.0, 16.0, bottom + 8.0)
 	var portrait := lsz.y > lsz.x * 1.05
-	if portrait != compact:
-		compact = portrait
+	var want_compact := portrait or lsz.y < 820.0
+	if want_compact != compact:
+		compact = want_compact
 		if not classes.is_empty():
 			_refresh_review()
 	game_box.vertical = portrait

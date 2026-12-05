@@ -4,7 +4,15 @@ A chess game with chess.com-style look and **move classification marks** on ever
 (brilliant `!!`, great `!`, best `★`, excellent, good, book, inaccuracy `?!`, mistake `?`,
 miss `✕`, blunder `??`). Arabic and English UI.
 
-## Run
+## Downloads (built automatically by GitHub Actions)
+Every push to `main` builds and publishes a release with:
+- `Chess-android.apk` – Android (debug-signed; allow "install unknown apps").
+- `Chess-iphone-unsigned.ipa` – iPhone. It is **unsigned**: iOS only installs signed apps, so
+  sideload it with AltStore / Sideloadly (free Apple ID, re-sign every 7 days) or sign it
+  with your own Apple Developer account.
+- `Chess-windows.zip` – Windows (single `.exe`).
+
+## Run from source
 1. Open this folder in Godot 4.7.x (`project.godot`).
 2. Press F5.
 
