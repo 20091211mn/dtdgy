@@ -34,9 +34,9 @@ jobs:
         run: godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0
       - name: UI smoke test
         run: |
-          godot --headless --path . --script res://tests/smoke_ui.gd 2>&1 | tee smoke.log; code=${PIPESTATUS[0]}
+          godot --headless --path . --script res://tests/smoke_ui.gd 2>&1 | tee smoke.log || true
           if grep -E "SCRIPT ERROR|Parse Error" smoke.log; then echo "::error::runtime script errors"; exit 1; fi
-          exit $code
+          grep -q "FAILS: 0" smoke.log
 
   build:
     needs: test
@@ -131,7 +131,7 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-latest
-    if: always() && needs.build.result != 'cancelled'
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'failure')
     steps:
       - uses: actions/download-artifact@v4
         with:

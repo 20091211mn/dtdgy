@@ -15,7 +15,16 @@ func check(cond: bool, msg: String) -> void:
 		fails += 1
 
 
+var finished := false
+var quit_frames := 0
+
+
 func _process(delta: float) -> bool:
+	if finished:
+		quit_frames += 1
+		if quit_frames > 5:
+			quit(fails)
+		return false
 	frame += 1
 	elapsed += delta
 	if frame == 1:
@@ -53,5 +62,8 @@ func _process(delta: float) -> bool:
 			main.confirm_action.call()
 			check(not main.game_active, "resign ends game")
 			print("FAILS: ", fails)
-			quit(fails)
+			root.remove_child(main)
+			main.free()
+			finished = true
+			return false
 	return false
