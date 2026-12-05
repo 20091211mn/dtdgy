@@ -1,0 +1,119 @@
+name: Build game
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.7.2"
+  GODOT_CHANNEL: "stable"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: Android
+            out: build/android/chess.apk
+          - preset: Windows
+            out: build/windows
+          - preset: Linux
+            out: build/linux
+          - preset: Web
+            out: build/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Godot and export templates
+        run: |
+          set -e
+          V="${GODOT_VERSION}-${GODOT_CHANNEL}"
+          BASE="https://github.com/godotengine/godot-builds/releases/download/${V}"
+          curl -fsSL -o godot.zip "${BASE}/Godot_v${V}_linux.x86_64.zip"
+          curl -fsSL -o templates.tpz "${BASE}/Godot_v${V}_export_templates.tpz"
+          unzip -q godot.zip
+          sudo mv "Godot_v${V}_linux.x86_64" /usr/local/bin/godot
+          mkdir -p ~/.local/share/godot/export_templates
+          unzip -q templates.tpz -d tpl
+          mv tpl/templates ~/.local/share/godot/export_templates/${GODOT_VERSION}.${GODOT_CHANNEL}
+          godot --version
+
+      - name: Set up Android SDK
+        if: matrix.preset == 'Android'
+        run: |
+          set -e
+          sudo apt-get update -qq && sudo apt-get install -y -qq openjdk-17-jdk-headless >/dev/null
+          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "build-tools;35.0.1" "platforms;android-35" "cmdline-tools;latest" >/dev/null
+          keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey \
+            -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null
+          mkdir -p ~/.config/godot
+          for f in editor_settings-4.tres editor_settings-${GODOT_VERSION%.*}.tres; do
+            cat > ~/.config/godot/$f <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$SDK"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+          done
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$PWD/debug.keystore" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
+
+      - name: Import project
+        run: |
+          godot --headless --import || true
+          godot --headless --import || true
+
+      - name: Export ${{ matrix.preset }}
+        run: |
+          set -e
+          mkdir -p build/android build/windows build/linux build/web
+          case "${{ matrix.preset }}" in
+            Android)  godot --headless --export-debug "Android" build/android/chess.apk ;;
+            Windows)  godot --headless --export-release "Windows" build/windows/Chess.exe ;;
+            Linux)    godot --headless --export-release "Linux" build/linux/Chess.x86_64 ;;
+            Web)      godot --headless --export-release "Web" build/web/index.html ;;
+          esac
+          ls -la build/*
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          case "${{ matrix.preset }}" in
+            Android) cp build/android/chess.apk dist/Chess-android.apk ;;
+            Windows) (cd build/windows && zip -qr ../../dist/Chess-windows.zip .) ;;
+            Linux)   (cd build/linux && zip -qr ../../dist/Chess-linux.zip .) ;;
+            Web)     (cd build/web && zip -qr ../../dist/Chess-web.zip .) ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Chess-${{ matrix.preset }}
+          path: dist/*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: always() && needs.build.result != 'cancelled'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Build ${{ github.run_number }}
+          files: dist/*
