@@ -5,6 +5,18 @@ extends RefCounted
 static var language := "en"
 
 const AR := {
+	"Accuracy": "الدقة",
+	"Searching...": "جارٍ البحث...",
+	"Brilliant": "رائعة",
+	"Great": "ممتازة جدًا",
+	"Best": "الأفضل",
+	"Excellent": "ممتازة",
+	"Good": "جيدة",
+	"Book": "افتتاحية",
+	"Inaccuracy": "غير دقيقة",
+	"Mistake": "خطأ",
+	"Miss": "فرصة ضائعة",
+	"Blunder": "خطأ فادح",
 	"Your name": "اسمك",
 	"Play as White": "العب بالأبيض",
 	"Play as Black": "العب بالأسود",

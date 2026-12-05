@@ -54,6 +54,7 @@ var side: VBoxContainer
 var cards: Array = []        # [top, bottom] card dictionaries
 var move_list: RichTextLabel
 var info_label: RichTextLabel
+var review_label: RichTextLabel
 var result_panel: PanelContainer
 var result_label: Label
 var rematch_btn: Button
@@ -94,6 +95,7 @@ func _ready() -> void:
 	_build_game()
 	_build_dialogs()
 	resized.connect(_relayout)
+	get_window().size_changed.connect(_relayout)
 	Net.connected.connect(_on_net_connected)
 	Net.disconnected.connect(_on_net_disconnected)
 	Net.message.connect(_on_net_message)
@@ -197,15 +199,16 @@ func _build_menu() -> void:
 	menu_root.add_child(sc)
 	var center := CenterContainer.new()
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.add_child(center)
 	var v := VBoxContainer.new()
-	v.custom_minimum_size = Vector2(360, 0)
-	v.add_theme_constant_override("separation", 12)
+	v.custom_minimum_size = Vector2(400, 0)
+	v.add_theme_constant_override("separation", 14)
 	center.add_child(v)
 
 	var title := Label.new()
 	title.text = "♞  Chess"
-	title.add_theme_font_size_override("font_size", 44)
+	title.add_theme_font_size_override("font_size", 52)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(title)
 
@@ -338,6 +341,10 @@ func _refresh_lobby_hosts() -> void:
 	if lobby_kind != "join_lan" or not lobby_root.visible:
 		return
 	lobby_list.clear()
+	if Net.found_hosts.is_empty():
+		lobby_list.add_item(tr("Searching..."))
+		lobby_list.set_item_disabled(0, true)
+		return
 	for ip in Net.found_hosts:
 		lobby_list.add_item("%s  (%s)" % [Net.found_hosts[ip]["name"], ip])
 		lobby_list.set_item_metadata(lobby_list.item_count - 1, ip)
@@ -458,15 +465,15 @@ func _make_card() -> Dictionary:
 	pc.add_child(h)
 	var nm := Label.new()
 	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	nm.add_theme_font_size_override("font_size", 20)
+	nm.add_theme_font_size_override("font_size", 22)
 	nm.clip_text = true
 	h.add_child(nm)
 	var cp := PanelContainer.new()
-	cp.custom_minimum_size = Vector2(120, 0)
+	cp.custom_minimum_size = Vector2(130, 0)
 	h.add_child(cp)
 	var ck := Label.new()
 	ck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	ck.add_theme_font_size_override("font_size", 26)
+	ck.add_theme_font_size_override("font_size", 30)
 	cp.add_child(ck)
 	return {"panel": pc, "name": nm, "clock": ck, "clock_panel": cp}
 
@@ -518,12 +525,27 @@ func _build_game() -> void:
 	move_list.custom_minimum_size = Vector2(0, 120)
 	move_list.add_theme_stylebox_override("normal", _flat(PANEL, 6, 10))
 	move_list.meta_clicked.connect(func(meta): _goto(int(str(meta))))
+	move_list.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	move_list.text_direction = Control.TEXT_DIRECTION_LTR
+	move_list.add_theme_font_size_override("normal_font_size", 22)
+	move_list.add_theme_font_size_override("bold_font_size", 22)
 	side.add_child(move_list)
+	review_label = RichTextLabel.new()
+	review_label.bbcode_enabled = true
+	review_label.fit_content = true
+	review_label.scroll_active = false
+	review_label.visible = false
+	review_label.add_theme_stylebox_override("normal", _flat(PANEL, 6, 10))
+	review_label.add_theme_font_size_override("normal_font_size", 20)
+	review_label.add_theme_font_size_override("bold_font_size", 20)
+	side.add_child(review_label)
 	info_label = RichTextLabel.new()
 	info_label.bbcode_enabled = true
 	info_label.fit_content = true
 	info_label.scroll_active = false
-	info_label.custom_minimum_size = Vector2(0, 56)
+	info_label.custom_minimum_size = Vector2(0, 64)
+	info_label.add_theme_font_size_override("normal_font_size", 20)
+	info_label.add_theme_font_size_override("bold_font_size", 20)
 	info_label.add_theme_stylebox_override("normal", _flat(PANEL, 6, 10))
 	side.add_child(info_label)
 
@@ -596,16 +618,51 @@ func _build_dialogs() -> void:
 	add_child(confirm_dlg)
 
 
+func _is_mobile() -> bool:
+	return OS.has_feature("mobile") or OS.get_environment("FORCE_MOBILE") != ""
+
+
+func _set_margins(c: Control, l: float, t: float, r: float, b: float) -> void:
+	c.add_theme_constant_override("margin_left", int(l))
+	c.add_theme_constant_override("margin_top", int(t))
+	c.add_theme_constant_override("margin_right", int(r))
+	c.add_theme_constant_override("margin_bottom", int(b))
+
+
 func _relayout() -> void:
-	var portrait := size.y > size.x * 1.05
+	if game_box == null:
+		return
+	var win := get_window()
+	var px := Vector2(win.size)
+	var mobile := _is_mobile()
+	var sc := clampf(minf(px.x, px.y) / (480.0 if mobile else 700.0), 1.0, 4.0)
+	if absf(win.content_scale_factor - sc) > 0.02:
+		win.content_scale_factor = sc
+	var lsz := px / sc                      # logical size after scaling
+	var top := 0.0
+	var bottom := 0.0
+	if mobile:
+		var safe := DisplayServer.get_display_safe_area()
+		if safe.size.x > 0:
+			top = maxf(float(safe.position.y), 0.0)
+			bottom = maxf(px.y - float(safe.position.y + safe.size.y), 0.0)
+		top = maxf(top / sc, 16.0)
+		bottom = maxf(bottom / sc, 16.0)
+	else:
+		top = 8.0
+		bottom = 8.0
+	var m := 10.0
+	_set_margins(game_root, m, top, m, bottom)
+	_set_margins(menu_root, 16.0, top + 8.0, 16.0, bottom + 8.0)
+	var portrait := lsz.y > lsz.x * 1.05
 	game_box.vertical = portrait
 	board_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	board_col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if portrait else Control.SIZE_EXPAND_FILL
-	side.custom_minimum_size = Vector2(0 if portrait else 340, 0)
+	side.custom_minimum_size = Vector2(0 if portrait else 360, 0)
 	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL if portrait else Control.SIZE_FILL
 	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	board_area.size_flags_vertical = Control.SIZE_FILL if portrait else Control.SIZE_EXPAND_FILL
-	board_area.custom_minimum_size.y = (size.x - 16.0 - 32.0) if portrait else 0.0
+	board_area.custom_minimum_size.y = (lsz.x - 2.0 * m - 34.0) if portrait else 0.0
 
 
 # ================================================================ starting games
@@ -861,7 +918,49 @@ func _refresh_all(animate: bool) -> void:
 	eval_bar.set_eval(cp, _eval_label(cp), board_view.flipped)
 	_refresh_cards()
 	_refresh_move_list()
+	_refresh_review()
 	_refresh_info()
+
+
+const REVIEW_ORDER := ["brilliant", "great", "best", "excellent", "good", "book",
+	"inaccuracy", "mistake", "miss", "blunder"]
+
+
+func _refresh_review() -> void:
+	var counts := [{}, {}]
+	var loss_sum := [0.0, 0.0]
+	var n := [0, 0]
+	for i in classes.size():
+		var c: Dictionary = classes[i]
+		if not c.has("cls"):
+			continue
+		var si := i % 2
+		counts[si][c["cls"]] = int(counts[si].get(c["cls"], 0)) + 1
+		loss_sum[si] += float(c["loss"])
+		n[si] += 1
+	if n[0] + n[1] == 0:
+		review_label.visible = false
+		return
+	review_label.visible = true
+	var acc := []
+	for si in 2:
+		if n[si] == 0:
+			acc.append("--")
+		else:
+			var avg: float = loss_sum[si] / n[si] * 100.0
+			acc.append("%d%%" % int(round(clampf(103.1668 * exp(-0.04354 * avg) - 3.1669, 0.0, 100.0))))
+	var t := "[table=3]"
+	t += "[cell] [/cell][cell][center][b]%s[/b][/center][/cell][cell][center][b]%s[/b][/center][/cell]" % [names[0], names[1]]
+	t += "[cell]%s[/cell][cell][center][b]%s[/b][/center][/cell][cell][center][b]%s[/b][/center][/cell]" % [tr("Accuracy"), acc[0], acc[1]]
+	for cls in REVIEW_ORDER:
+		var a := int(counts[0].get(cls, 0))
+		var b2 := int(counts[1].get(cls, 0))
+		if a + b2 == 0:
+			continue
+		var st: Array = BoardView.CLS_STYLE[cls]
+		t += "[cell][color=%s]%s[/color] %s[/cell][cell][center]%d[/center][/cell][cell][center]%d[/center][/cell]" % [st[1], st[0], tr(String(cls).capitalize()), a, b2]
+	t += "[/table]"
+	review_label.text = t
 
 
 func _eval_label(cp: int) -> String:

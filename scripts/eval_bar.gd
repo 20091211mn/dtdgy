@@ -9,7 +9,7 @@ var text := "0.0"
 
 
 func _init() -> void:
-	custom_minimum_size = Vector2(26, 100)
+	custom_minimum_size = Vector2(30, 100)
 
 
 func set_eval(cp: int, label: String, is_flipped: bool) -> void:
@@ -32,10 +32,10 @@ func _draw() -> void:
 		draw_rect(Rect2(0, 0, size.x, h - white_h), dark)
 		draw_rect(Rect2(0, h - white_h, size.x, white_h), light)
 	var font := ThemeDB.fallback_font
-	var fs := 11
+	var fs := 12
 	var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 	var white_leads := cp_white >= 0
 	var at_bottom := white_leads != flipped
-	var y := h - 4.0 if at_bottom else tw.y + 2.0
+	var y := h - 6.0 if at_bottom else tw.y + 2.0
 	var col := dark if white_leads else light
-	draw_string(font, Vector2((size.x - tw.x) * 0.5, y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	draw_string(font, Vector2(maxf((size.x - tw.x) * 0.5, 0.0), y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)

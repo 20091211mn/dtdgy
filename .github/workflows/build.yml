@@ -32,6 +32,28 @@ jobs:
           fi
       - name: Run tests
         run: godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Screenshots
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 libxcursor1 libxinerama1 libxi6 libxrandr2 libxkbcommon0 >/dev/null
+          sudo apt-get install -y -qq libasound2t64 >/dev/null || sudo apt-get install -y -qq libasound2 >/dev/null || true
+          run_shots() {
+            xvfb-run -a -s "-screen 0 2000x2700x24" godot --audio-driver Dummy --rendering-driver opengl3 --rendering-method gl_compatibility \
+              --resolution "$1" --path . --script res://tests/screenshots.gd 2>&1 | tail -20 || true
+          }
+          SHOT_DIR=shots SHOT_TAG=phone FORCE_MOBILE=1 run_shots 540x1200
+          SHOT_DIR=shots SHOT_TAG=pc run_shots 1280x720
+          ls -la shots || true
+      - name: Publish screenshots branch
+        if: always()
+        run: |
+          [ -d shots ] || exit 0
+          cd shots
+          git init -q -b ci-screenshots
+          git config user.name "ci"; git config user.email "ci@example.com"
+          git add -A && git commit -qm "screenshots for ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" ci-screenshots
       - name: UI smoke test
         run: |
           godot --headless --path . --script res://tests/smoke_ui.gd 2>&1 | tee smoke.log || true
@@ -49,10 +71,6 @@ jobs:
             out: build/android/chess.apk
           - preset: Windows
             out: build/windows
-          - preset: Linux
-            out: build/linux
-          - preset: Web
-            out: build/web
     steps:
       - uses: actions/checkout@v4
 
@@ -104,12 +122,10 @@ jobs:
       - name: Export ${{ matrix.preset }}
         run: |
           set -e
-          mkdir -p build/android build/windows build/linux build/web
+          mkdir -p build/android build/windows
           case "${{ matrix.preset }}" in
             Android)  godot --headless --export-debug "Android" build/android/chess.apk ;;
             Windows)  godot --headless --export-release "Windows" build/windows/Chess.exe ;;
-            Linux)    godot --headless --export-release "Linux" build/linux/Chess.x86_64 ;;
-            Web)      godot --headless --export-release "Web" build/web/index.html ;;
           esac
           ls -la build/*
 
@@ -119,8 +135,6 @@ jobs:
           case "${{ matrix.preset }}" in
             Android) cp build/android/chess.apk dist/Chess-android.apk ;;
             Windows) (cd build/windows && zip -qr ../../dist/Chess-windows.zip .) ;;
-            Linux)   (cd build/linux && zip -qr ../../dist/Chess-linux.zip .) ;;
-            Web)     (cd build/web && zip -qr ../../dist/Chess-web.zip .) ;;
           esac
 
       - uses: actions/upload-artifact@v4
@@ -128,8 +142,48 @@ jobs:
           name: Chess-${{ matrix.preset }}
           path: dist/*
 
+  ios:
+    needs: test
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot and templates
+        run: |
+          set -e
+          V="${GODOT_VERSION}-${GODOT_CHANNEL}"
+          BASE="https://github.com/godotengine/godot-builds/releases/download/${V}"
+          curl -fsSL -o godot.zip "${BASE}/Godot_v${V}_macos.universal.zip"
+          curl -fsSL -o templates.tpz "${BASE}/Godot_v${V}_export_templates.tpz"
+          unzip -q godot.zip
+          mkdir -p "$HOME/Library/Application Support/Godot/export_templates"
+          unzip -q templates.tpz -d tpl
+          mv tpl/templates "$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.${GODOT_CHANNEL}"
+      - name: Export Xcode project
+        run: |
+          G="$PWD/Godot.app/Contents/MacOS/Godot"
+          $G --headless --import || true
+          $G --headless --import || true
+          mkdir -p build/ios
+          $G --headless --export-release "iOS" build/ios/Chess.xcodeproj
+          ls -la build/ios
+      - name: Build unsigned app
+        run: |
+          cd build/ios
+          xcodebuild -project Chess.xcodeproj -scheme Chess -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build
+          mkdir -p Payload
+          cp -R dd/Build/Products/Release-iphoneos/*.app Payload/
+          mkdir -p ../../dist
+          zip -qr ../../dist/Chess-iphone-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Chess-iPhone
+          path: dist/*
+
   release:
-    needs: build
+    needs: [build, ios]
     runs-on: ubuntu-latest
     if: always() && (needs.build.result == 'success' || needs.build.result == 'failure')
     steps:
