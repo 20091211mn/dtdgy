@@ -55,6 +55,7 @@ var cards: Array = []        # [top, bottom] card dictionaries
 var move_list: RichTextLabel
 var info_label: RichTextLabel
 var review_label: RichTextLabel
+var compact := false
 var result_panel: PanelContainer
 var result_label: Label
 var rematch_btn: Button
@@ -329,6 +330,7 @@ func _open_lobby(kind: String) -> void:
 					lobby_list.add_item("%s  (%s)" % [parts[0], parts[1] if parts.size() > 1 else ""])
 					lobby_list.set_item_metadata(lobby_list.item_count - 1, parts[1] if parts.size() > 1 else "")
 	_show("lobby")
+	_refresh_lobby_hosts()
 
 
 func _close_lobby() -> void:
@@ -522,7 +524,8 @@ func _build_game() -> void:
 	move_list = RichTextLabel.new()
 	move_list.bbcode_enabled = true
 	move_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	move_list.custom_minimum_size = Vector2(0, 120)
+	move_list.custom_minimum_size = Vector2(0, 100)
+	move_list.meta_underlined = false
 	move_list.add_theme_stylebox_override("normal", _flat(PANEL, 6, 10))
 	move_list.meta_clicked.connect(func(meta): _goto(int(str(meta))))
 	move_list.layout_direction = Control.LAYOUT_DIRECTION_LTR
@@ -554,6 +557,7 @@ func _build_game() -> void:
 	side.add_child(nav)
 	for spec in [["⏮", 0], ["◀", -1], ["▶", 1], ["⏭", 9999]]:
 		var b := _btn(spec[0], Callable())
+		b.custom_minimum_size.y = 44
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var step: int = spec[1]
 		b.pressed.connect(func():
@@ -570,6 +574,7 @@ func _build_game() -> void:
 	var res_btn := _btn("Resign", _on_resign_pressed)
 	var menu_btn := _btn("Menu", _on_menu_pressed)
 	for b in [flip_btn, draw_btn, res_btn, menu_btn]:
+		b.custom_minimum_size.y = 44
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		acts.add_child(b)
 
@@ -655,14 +660,29 @@ func _relayout() -> void:
 	_set_margins(game_root, m, top, m, bottom)
 	_set_margins(menu_root, 16.0, top + 8.0, 16.0, bottom + 8.0)
 	var portrait := lsz.y > lsz.x * 1.05
+	if portrait != compact:
+		compact = portrait
+		if not classes.is_empty():
+			_refresh_review()
 	game_box.vertical = portrait
-	board_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	board_col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if portrait else Control.SIZE_EXPAND_FILL
-	side.custom_minimum_size = Vector2(0 if portrait else 360, 0)
-	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL if portrait else Control.SIZE_FILL
 	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	board_area.size_flags_vertical = Control.SIZE_FILL if portrait else Control.SIZE_EXPAND_FILL
-	board_area.custom_minimum_size.y = (lsz.x - 2.0 * m - 34.0) if portrait else 0.0
+	board_area.size_flags_vertical = Control.SIZE_FILL
+	if portrait:
+		var avail := lsz.x - 2.0 * m - 36.0
+		board_area.custom_minimum_size = Vector2(0, avail)
+		board_col.custom_minimum_size = Vector2.ZERO
+		board_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		board_col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		side.custom_minimum_size = Vector2.ZERO
+		side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	else:
+		var bs := maxf(lsz.y - top - bottom - 2.0 * 64.0 - 12.0, 200.0)
+		board_area.custom_minimum_size = Vector2(bs + 36.0, bs)
+		board_col.custom_minimum_size = Vector2(bs + 36.0, 0)
+		board_col.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		board_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		side.custom_minimum_size = Vector2(340, 0)
+		side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
 # ================================================================ starting games
@@ -949,6 +969,18 @@ func _refresh_review() -> void:
 		else:
 			var avg: float = loss_sum[si] / n[si] * 100.0
 			acc.append("%d%%" % int(round(clampf(103.1668 * exp(-0.04354 * avg) - 3.1669, 0.0, 100.0))))
+	if compact:
+		var lines := ""
+		for si in 2:
+			lines += "[b]%s[/b]  %s   " % [names[si], acc[si]]
+			for cls in REVIEW_ORDER:
+				var k := int(counts[si].get(cls, 0))
+				if k > 0:
+					var cs: Array = BoardView.CLS_STYLE[cls]
+					lines += "[color=%s]%s[/color]%d " % [cs[1], cs[0], k]
+			lines += "\n"
+		review_label.text = lines.strip_edges()
+		return
 	var t := "[table=3]"
 	t += "[cell] [/cell][cell][center][b]%s[/b][/center][/cell][cell][center][b]%s[/b][/center][/cell]" % [names[0], names[1]]
 	t += "[cell]%s[/cell][cell][center][b]%s[/b][/center][/cell][cell][center][b]%s[/b][/center][/cell]" % [tr("Accuracy"), acc[0], acc[1]]
