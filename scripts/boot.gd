@@ -54,6 +54,7 @@ func _ready() -> void:
 	set_process(false)
 	if bool(Engine.get_meta("boot_demo", false)):
 		status.text = _t("downloading")
+		bar.visible = true
 		bar.value = 42
 		detail.text = "4.2 / 10.0 MB"
 		return
