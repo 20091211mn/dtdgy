@@ -264,3 +264,24 @@ jobs:
           name: Build ${{ github.run_number }}
           make_latest: true
           files: dist/*
+
+  update-e2e:
+    needs: release
+    if: needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot
+        run: |
+          set -e
+          V="${GODOT_VERSION}-${GODOT_CHANNEL}"
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot-builds/releases/download/${V}/Godot_v${V}_linux.x86_64.zip"
+          unzip -q godot.zip
+          sudo mv "Godot_v${V}_linux.x86_64" /usr/local/bin/godot
+          godot --headless --import || true
+      - name: Real update download test
+        run: |
+          sleep 15
+          godot --headless --path . --script res://tests/update_e2e.gd 2>&1 | tee e2e.log || true
+          if grep -E "SCRIPT ERROR|Parse Error" e2e.log; then echo "::error::script errors"; exit 1; fi
+          grep -q "E2E OK" e2e.log
