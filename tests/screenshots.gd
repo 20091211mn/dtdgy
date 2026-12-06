@@ -79,4 +79,12 @@ func _run() -> void:
 	I18n.set_language("en")
 	main._finish("1-0", "Checkmate! White wins")
 	await _shot("7_result")
+	main._leave()
+	main._start_game("cpu", ChessBoard.BLACK, 600, 0)
+	var w2 := 0.0
+	while main.sans.size() < 1 and w2 < 30.0:
+		await create_timer(0.25).timeout
+		w2 += 0.25
+	await create_timer(0.5).timeout
+	await _shot("8_cpu")
 	quit(0)

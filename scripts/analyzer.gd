@@ -242,6 +242,32 @@ func root_scores(b: ChessBoard, depth: int) -> Dictionary:
 	return res
 
 
+## Picks a move for the computer player. level: 0 beginner, 1 casual, 2 strong.
+func pick_move(fen: String, level: int) -> int:
+	var b := ChessBoard.new()
+	b.load_fen(fen)
+	var legal := b.legal_moves()
+	if legal.is_empty():
+		return -1
+	if legal.size() == 1:
+		return legal[0]
+	var depth := [1, 2, 3][clampi(level, 0, 2)]
+	if level == 2 and legal.size() <= 12:
+		depth = 4
+	var noise := [140, 45, 0][clampi(level, 0, 2)]
+	var scores := root_scores(b, depth)
+	var best_m: int = legal[0]
+	var best_v := -MATE * 4
+	for mv in scores:
+		var v: int = scores[mv] + (randi_range(-noise, noise) if noise > 0 else 0)
+		if level == 0 and randf() < 0.12:
+			v += randi_range(0, 250)
+		if v > best_v:
+			best_v = v
+			best_m = mv
+	return best_m
+
+
 # ---------------------------------------------------------------- classification
 
 static func in_book(sans: Array) -> bool:

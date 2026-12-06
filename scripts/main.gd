@@ -16,7 +16,9 @@ const SETTINGS := "user://settings.cfg"
 
 # --- game state
 var board := ChessBoard.new()
-var mode := "local"          # "local" or "net"
+var mode := "local"          # "local", "cpu" or "net"
+var cpu_level := 1
+var level_opt: OptionButton
 var my_color := 0            # W / B in net games, 0 for local (hot-seat)
 var names := ["White", "Black"]
 var base_s := 600
@@ -236,7 +238,14 @@ func _build_menu() -> void:
 	color_opt.select(2)
 	v.add_child(color_opt)
 
-	v.add_child(_btn("Play on this device", _start_local, true))
+	level_opt = OptionButton.new()
+	level_opt.custom_minimum_size = Vector2(0, 48)
+	for lv in ["Beginner", "Casual", "Strong"]:
+		level_opt.add_item(lv)
+	level_opt.select(1)
+	v.add_child(level_opt)
+	v.add_child(_btn("Play vs computer", _start_cpu, true))
+	v.add_child(_btn("Play on this device", _start_local))
 	v.add_child(_btn("Host LAN game", func(): _open_lobby("host_lan")))
 	v.add_child(_btn("Join LAN game", func(): _open_lobby("join_lan")))
 	v.add_child(_btn("Host Bluetooth game", func(): _open_lobby("host_bt")))
@@ -474,12 +483,12 @@ func _try_rematch() -> void:
 
 func _make_card() -> Dictionary:
 	var pc := PanelContainer.new()
-	pc.add_theme_stylebox_override("panel", _flat(PANEL, 6, 8))
+	pc.add_theme_stylebox_override("panel", _flat(Color("#302e2b"), 6, 4))
 	var h := HBoxContainer.new()
 	pc.add_child(h)
 	var nm := Label.new()
 	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	nm.add_theme_font_size_override("font_size", 22)
+	nm.add_theme_font_size_override("font_size", 24)
 	nm.clip_text = true
 	h.add_child(nm)
 	var cp := PanelContainer.new()
@@ -501,17 +510,17 @@ func _build_game() -> void:
 	add_child(game_root)
 
 	game_box = BoxContainer.new()
-	game_box.add_theme_constant_override("separation", 10)
+	game_box.add_theme_constant_override("separation", 20)
 	game_root.add_child(game_box)
 
 	board_col = VBoxContainer.new()
-	board_col.add_theme_constant_override("separation", 6)
+	board_col.add_theme_constant_override("separation", 10)
 	game_box.add_child(board_col)
 	cards = [_make_card(), _make_card()]
 	board_col.add_child(cards[0]["panel"])
 	board_area = HBoxContainer.new()
 	board_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	board_area.add_theme_constant_override("separation", 6)
+	board_area.add_theme_constant_override("separation", 8)
 	board_col.add_child(board_area)
 	eval_bar = EvalBar.new()
 	eval_bar.size_flags_vertical = Control.SIZE_FILL
@@ -531,14 +540,14 @@ func _build_game() -> void:
 	board_col.add_child(cards[1]["panel"])
 
 	side = VBoxContainer.new()
-	side.add_theme_constant_override("separation", 8)
+	side.add_theme_constant_override("separation", 14)
 	game_box.add_child(side)
 	move_list = RichTextLabel.new()
 	move_list.bbcode_enabled = true
 	move_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	move_list.custom_minimum_size = Vector2(0, 100)
 	move_list.meta_underlined = false
-	move_list.add_theme_stylebox_override("normal", _flat(PANEL, 6, 10))
+	move_list.add_theme_stylebox_override("normal", _flat(PANEL, 10, 16))
 	move_list.meta_clicked.connect(func(meta): _goto(int(str(meta))))
 	move_list.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	move_list.text_direction = Control.TEXT_DIRECTION_LTR
@@ -558,18 +567,18 @@ func _build_game() -> void:
 	info_label.bbcode_enabled = true
 	info_label.fit_content = true
 	info_label.scroll_active = false
-	info_label.custom_minimum_size = Vector2(0, 64)
-	info_label.add_theme_font_size_override("normal_font_size", 20)
-	info_label.add_theme_font_size_override("bold_font_size", 20)
-	info_label.add_theme_stylebox_override("normal", _flat(PANEL, 6, 10))
+	info_label.custom_minimum_size = Vector2(0, 84)
+	info_label.add_theme_font_size_override("normal_font_size", 24)
+	info_label.add_theme_font_size_override("bold_font_size", 24)
+	info_label.add_theme_stylebox_override("normal", _flat(PANEL, 10, 16))
 	side.add_child(info_label)
 
 	var nav := HBoxContainer.new()
-	nav.add_theme_constant_override("separation", 6)
+	nav.add_theme_constant_override("separation", 10)
 	side.add_child(nav)
 	for spec in [["⏮", 0], ["◀", -1], ["▶", 1], ["⏭", 9999]]:
 		var b := _btn(spec[0], Callable())
-		b.custom_minimum_size.y = 44
+		b.custom_minimum_size.y = 56
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var step: int = spec[1]
 		b.pressed.connect(func():
@@ -579,14 +588,14 @@ func _build_game() -> void:
 		nav.add_child(b)
 
 	var acts := HBoxContainer.new()
-	acts.add_theme_constant_override("separation", 6)
+	acts.add_theme_constant_override("separation", 10)
 	side.add_child(acts)
 	var flip_btn := _btn("Flip", func(): board_view.flipped = not board_view.flipped; _refresh_all(false))
 	var draw_btn := _btn("Draw", _on_draw_pressed)
 	var res_btn := _btn("Resign", _on_resign_pressed)
 	var menu_btn := _btn("Menu", _on_menu_pressed)
 	for b in [flip_btn, draw_btn, res_btn, menu_btn]:
-		b.custom_minimum_size.y = 44
+		b.custom_minimum_size.y = 56
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		acts.add_child(b)
 
@@ -668,7 +677,7 @@ func _relayout() -> void:
 	else:
 		top = 8.0
 		bottom = 8.0
-	var m := 10.0
+	var m := 14.0
 	_set_margins(game_root, m, top, m, bottom)
 	_set_margins(menu_root, 16.0, top + 8.0, 16.0, bottom + 8.0)
 	var portrait := lsz.y > lsz.x * 1.05
@@ -681,7 +690,7 @@ func _relayout() -> void:
 	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	board_area.size_flags_vertical = Control.SIZE_FILL
 	if portrait:
-		var avail := lsz.x - 2.0 * m - 36.0
+		var avail := lsz.x - 2.0 * m - 20.0
 		board_area.custom_minimum_size = Vector2(0, avail)
 		board_col.custom_minimum_size = Vector2.ZERO
 		board_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -690,11 +699,11 @@ func _relayout() -> void:
 		side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	else:
 		var bs := maxf(lsz.y - top - bottom - 2.0 * 78.0 - 12.0, 200.0)
-		board_area.custom_minimum_size = Vector2(bs + 36.0, bs)
-		board_col.custom_minimum_size = Vector2(bs + 36.0, 0)
+		board_area.custom_minimum_size = Vector2(bs + 20.0, bs)
+		board_col.custom_minimum_size = Vector2(bs + 20.0, 0)
 		board_col.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		board_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		side.custom_minimum_size = Vector2(340, 0)
+		side.custom_minimum_size = Vector2(360, 0)
 		side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
@@ -706,6 +715,42 @@ func _start_local() -> void:
 	names = [tr("White"), tr("Black")]
 	var tc := _selected_time()
 	_start_game("local", 0, tc[1], tc[2])
+
+
+func _start_cpu() -> void:
+	player_name = name_edit.text if name_edit.text.strip_edges() != "" else "Player"
+	_save_settings()
+	cpu_level = level_opt.selected
+	var color := _chosen_color()
+	var lname: String = tr(["Beginner", "Casual", "Strong"][cpu_level])
+	var comp := "%s (%s)" % [tr("Computer"), lname]
+	names = [player_name, comp] if color == W else [comp, player_name]
+	var tc := _selected_time()
+	_start_game("cpu", color, tc[1], tc[2])
+
+
+func _cpu_turn() -> bool:
+	return mode == "cpu" and game_active and board.turn != my_color
+
+
+func _maybe_cpu_move() -> void:
+	if not _cpu_turn() or view_ply != sans.size():
+		return
+	var fen := board.to_fen()
+	var gid := game_id
+	var ply := sans.size()
+	var lvl := cpu_level
+	WorkerThreadPool.add_task(func():
+		var a := Analyzer.new()
+		var m := a.pick_move(fen, lvl)
+		_on_cpu_done.call_deferred(gid, ply, m))
+
+
+func _on_cpu_done(gid: int, ply: int, m: int) -> void:
+	await get_tree().create_timer(0.35).timeout
+	if gid != game_id or not _cpu_turn() or sans.size() != ply or m < 0:
+		return
+	_apply_move(m, false)
 
 
 func _start_game(new_mode: String, color: int, base: int, inc: int) -> void:
@@ -737,12 +782,13 @@ func _start_game(new_mode: String, color: int, base: int, inc: int) -> void:
 	_relayout()
 	_refresh_all(false)
 	_sfx("notify")
+	_maybe_cpu_move()
 
 
 func _can_pick(s: int) -> bool:
 	if not game_active or view_ply != sans.size():
 		return false
-	if mode == "net" and board.turn != my_color:
+	if mode != "local" and board.turn != my_color:
 		return false
 	var p := board.sq[s]
 	return p != 0 and (p > 0) == (board.turn > 0)
@@ -790,6 +836,8 @@ func _apply_move(m: int, remote: bool) -> void:
 	_refresh_all(true)
 	if reason != "":
 		_end_by_rules(reason)
+	else:
+		_maybe_cpu_move()
 
 
 func _end_by_rules(reason: String) -> void:
@@ -844,6 +892,13 @@ func _on_draw_pressed() -> void:
 		return
 	if mode == "local":
 		_confirm(tr("Agree to a draw?"), func(): _finish("1/2-1/2", tr("Draw agreed")))
+	elif mode == "cpu":
+		var cp_white: int = evals[evals.size() - 1]
+		var comp_cp := -cp_white if my_color == W else cp_white   # computer's view
+		if comp_cp <= 30 and sans.size() >= 20:
+			_finish("1/2-1/2", tr("Draw agreed"))
+		else:
+			_toast(tr("Computer declined the draw"))
 	else:
 		Net.send({"t": "draw_offer"})
 		_toast(tr("Draw offer sent"))
@@ -853,6 +908,10 @@ func _on_rematch_pressed() -> void:
 	if mode == "local":
 		var tc := [base_s, inc_s]
 		_start_game("local", 0, tc[0], tc[1])
+	elif mode == "cpu":
+		var nc := -my_color
+		names = [names[1], names[0]]
+		_start_game("cpu", nc, base_s, inc_s)
 	else:
 		rematch_me = true
 		Net.send({"t": "rematch"})
@@ -971,7 +1030,7 @@ func _refresh_review() -> void:
 		counts[si][c["cls"]] = int(counts[si].get(c["cls"], 0)) + 1
 		loss_sum[si] += float(c["loss"])
 		n[si] += 1
-	if n[0] + n[1] == 0:
+	if n[0] + n[1] == 0 or game_active:
 		review_label.visible = false
 		return
 	review_label.visible = true

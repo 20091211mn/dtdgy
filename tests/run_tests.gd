@@ -59,5 +59,18 @@ func _init() -> void:
 	check(r3["cls"] == "book", "1.e4 is book: " + str(r3))
 	check(Analyzer.eval_text(0) == "+0.00", "eval text")
 
+	# computer player
+	var mate_fen := "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1"
+	var mb := ChessBoard.new()
+	mb.load_fen(mate_fen)
+	var t0 := Time.get_ticks_msec()
+	var cm := a.pick_move(mate_fen, 2)
+	check(mb.uci(cm) == "a1a8", "strong computer finds mate in 1: " + mb.uci(cm))
+	var sb := ChessBoard.new()
+	for lv in 3:
+		var pm := a.pick_move(sb.to_fen(), lv)
+		check(pm in sb.legal_moves(), "computer level %d plays a legal move" % lv)
+	print("pick_move ms: ", Time.get_ticks_msec() - t0)
+
 	print("FAILS: ", fails)
 	quit(fails)

@@ -9,7 +9,7 @@ var text := "0.0"
 
 
 func _init() -> void:
-	custom_minimum_size = Vector2(30, 100)
+	custom_minimum_size = Vector2(12, 100)
 
 
 func set_eval(cp: int, label: String, is_flipped: bool) -> void:
@@ -31,6 +31,8 @@ func _draw() -> void:
 	else:
 		draw_rect(Rect2(0, 0, size.x, h - white_h), dark)
 		draw_rect(Rect2(0, h - white_h, size.x, white_h), light)
+	if size.x < 20.0:
+		return
 	var font := ThemeDB.fallback_font
 	var fs := 12
 	var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
