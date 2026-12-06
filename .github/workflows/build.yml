@@ -154,21 +154,16 @@ jobs:
         run: |
           set -e
           PCK=$(ls build/update/*.pck)
-          python3 - "$PCK" <<'PY'
-          import re, sys
-          data = open(sys.argv[1], "rb").read()
-          # directory entries are NUL-terminated paths (unlike cache/config text)
-          paths = sorted(set(m.decode() for m in re.findall(rb"res://[\x20-\x7e]+(?=\x00)", data)))
-          print("pack paths:"); [print("  ", p) for p in paths]
-          assert any("content_version" in p for p in paths), "content_version missing from pack"
-          bad = [p for p in paths if re.search(r"(scripts/(boot|appinfo)\.(gd|gdc)(\.remap)?$|scenes/boot\.(tscn|scn)(\.remap)?$)", p)]
-          assert not bad, f"boot/appinfo files must not be inside the pack: {bad}"
-          print("pack exclusions OK")
-          PY
+          test $(stat -c %s "$PCK") -gt 10000
           if [ "${{ matrix.preset }}" = "Windows" ]; then
             cp "$PCK" /tmp/test.pck
+            # base files differ from the pack: content_version (must be overridden by the pack),
+            # boot.gd / appinfo.gd (must NOT be overridden: they are excluded from the pack)
             git checkout scripts/content_version.gd
+            echo 'const PACK_MARKER := "base"' >> scripts/boot.gd
+            echo 'const PACK_MARKER := "base"' >> scripts/appinfo.gd
             UPDATE_PCK=/tmp/test.pck EXPECT_BUILD=${GITHUB_RUN_NUMBER} godot --headless --path . --script res://tests/pack_test.gd 2>&1 | tee pack.log || true
+            git checkout scripts/boot.gd scripts/appinfo.gd
             grep -q "PACKTEST OK" pack.log
           fi
 
