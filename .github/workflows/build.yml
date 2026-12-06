@@ -154,8 +154,17 @@ jobs:
         run: |
           set -e
           PCK=$(ls build/update/*.pck)
-          grep -aq "content_version" "$PCK" || { echo "content_version missing from pack"; exit 1; }
-          if grep -aqE "scripts/boot|scenes/boot|appinfo" "$PCK"; then echo "boot/appinfo must not be inside the pack"; exit 1; fi
+          python3 - "$PCK" <<'PY'
+          import re, sys
+          data = open(sys.argv[1], "rb").read()
+          # directory entries are NUL-terminated paths (unlike cache/config text)
+          paths = sorted(set(m.decode() for m in re.findall(rb"res://[\x20-\x7e]+(?=\x00)", data)))
+          print("pack paths:"); [print("  ", p) for p in paths]
+          assert any("content_version" in p for p in paths), "content_version missing from pack"
+          bad = [p for p in paths if re.search(r"(scripts/(boot|appinfo)\.(gd|gdc)(\.remap)?$|scenes/boot\.(tscn|scn)(\.remap)?$)", p)]
+          assert not bad, f"boot/appinfo files must not be inside the pack: {bad}"
+          print("pack exclusions OK")
+          PY
           if [ "${{ matrix.preset }}" = "Windows" ]; then
             cp "$PCK" /tmp/test.pck
             git checkout scripts/content_version.gd
