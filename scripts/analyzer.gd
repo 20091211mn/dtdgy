@@ -251,7 +251,7 @@ func pick_move(fen: String, level: int) -> int:
 		return -1
 	if legal.size() == 1:
 		return legal[0]
-	var depth := [1, 2, 3][clampi(level, 0, 2)]
+	var depth: int = [1, 2, 3][clampi(level, 0, 2)]
 	var best_m: int = legal[0]
 	if level == 2:
 		# strong: alpha-beta at the root, exact best move only
@@ -265,7 +265,7 @@ func pick_move(fen: String, level: int) -> int:
 				alpha = sc
 				best_m = mv
 		return best_m
-	var noise := [140, 45][level]
+	var noise: int = [140, 45][level]
 	var scores := root_scores(b, depth)
 	var best_v := -MATE * 4
 	for mv in scores:
