@@ -990,7 +990,7 @@ func _refresh_review() -> void:
 				var k := int(counts[si].get(cls, 0))
 				if k > 0:
 					var cs: Array = BoardView.CLS_STYLE[cls]
-					lines += "[color=%s]%s[/color]%d " % [cs[1], cs[0], k]
+					lines += "%s%d " % [_badge_img(cls, 16), k]
 			lines += "\n"
 		review_label.text = lines.strip_edges()
 		return
@@ -1003,7 +1003,7 @@ func _refresh_review() -> void:
 		if a + b2 == 0:
 			continue
 		var st: Array = BoardView.CLS_STYLE[cls]
-		t += "[cell][color=%s]%s[/color] %s[/cell][cell][center]%d[/center][/cell][cell][center]%d[/center][/cell]" % [st[1], st[0], tr(String(cls).capitalize()), a, b2]
+		t += "[cell]%s %s[/cell][cell][center]%d[/center][/cell][cell][center]%d[/center][/cell]" % [_badge_img(cls, 18), tr(String(cls).capitalize()), a, b2]
 	t += "[/table]"
 	review_label.text = t
 
@@ -1054,7 +1054,7 @@ func _refresh_move_list() -> void:
 		var mark := ""
 		if classes[i].has("cls") and BoardView.CLS_STYLE.has(classes[i]["cls"]):
 			var st: Array = BoardView.CLS_STYLE[classes[i]["cls"]]
-			mark = "[color=%s]%s[/color]" % [st[1], st[0]]
+			mark = " " + _badge_img(classes[i]["cls"], 16)
 		var label := "%s%s" % [sans[i], mark]
 		if i + 1 == view_ply:
 			t += "[bgcolor=#4b4845][url=%d] %s [/url][/bgcolor]" % [i + 1, label]
@@ -1074,12 +1074,20 @@ func _refresh_info() -> void:
 		if c.has("cls"):
 			var cls: String = c["cls"]
 			var st: Array = BoardView.CLS_STYLE[cls]
-			t = "[color=%s][b]%s %s[/b][/color] %s" % [st[1], st[0], sans[view_ply - 1], tr(_cls_text(cls))]
+			t = "%s [color=%s][b]%s[/b][/color] %s" % [_badge_img(cls, 22), st[1], sans[view_ply - 1], tr(_cls_text(cls))]
 			if cls in ["inaccuracy", "mistake", "miss", "blunder"] and str(c["best_san"]) != "":
 				t += "\n[color=#a7a6a2]" + tr("Best was") + " [b]" + str(c["best_san"]) + "[/b][/color]"
 		else:
 			t = "[color=#a7a6a2]" + tr("Analyzing...") + "[/color]"
 	info_label.text = t
+
+
+func _badge_img(cls: String, px: int) -> String:
+	var path := "res://assets/badges/%s.png" % cls
+	if not ResourceLoader.exists(path):
+		var st: Array = BoardView.CLS_STYLE[cls]
+		return "[color=%s]%s[/color]" % [st[1], st[0]]
+	return "[img=%dx%d]%s[/img]" % [px, px, path]
 
 
 func _cls_text(cls: String) -> String:

@@ -58,3 +58,7 @@ SVG/PNG files named `wp wn wb wr wq wk bp bn bb br bq bk` into `assets/pieces/`
 The code was written without access to a Godot editor, so it has **not been run yet**.
 Expect to fix a few small errors on first launch; `ChessBoard.perft()` can be used to verify
 the rules engine (start position: depth 1 = 20, 2 = 400, 3 = 8902, 4 = 197281).
+
+## Credits
+- Chess pieces: "cburnett" by Colin M.L. Burnett, GPLv2+ (via lichess-org/lila). See `assets/pieces/CREDITS.md`.
+- Move-classification badges are original artwork drawn for this project.

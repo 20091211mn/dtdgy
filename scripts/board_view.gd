@@ -26,8 +26,8 @@ const CLS_STYLE := {
 }
 const PROMO_ORDER := [5, 2, 4, 3]
 
-var light_color := Color("#eeeed2")
-var dark_color := Color("#769656")
+var light_color := Color("#ebecd0")
+var dark_color := Color("#739552")
 var last_move_color := Color(1.0, 1.0, 0.2, 0.5)
 
 var flipped := false
@@ -57,6 +57,7 @@ var anim_t := 1.0
 var cell := 64.0
 var origin := Vector2.ZERO
 var _textures := {}
+var _badge_tex := {}
 var _font: Font
 
 
@@ -80,6 +81,10 @@ func _ready() -> void:
 				if ResourceLoader.exists(path):
 					_textures[c + t] = load(path)
 					break
+	for k in CLS_STYLE:
+		var bp := "res://assets/badges/%s.png" % k
+		if ResourceLoader.exists(bp):
+			_badge_tex[k] = load(bp)
 	resized.connect(queue_redraw)
 	set_process(false)
 
@@ -234,14 +239,17 @@ func _draw() -> void:
 	if badge_cls != "" and badge_sq >= 0 and CLS_STYLE.has(badge_cls):
 		var st: Array = CLS_STYLE[badge_cls]
 		var r := _sq_rect(badge_sq)
-		var bc := Vector2(r.end.x - cell * 0.12, r.position.y + cell * 0.12)
-		bc.x = minf(bc.x, origin.x + cell * 8.0 - cell * 0.1)
-		bc.y = maxf(bc.y, origin.y + cell * 0.1)
-		draw_circle(bc, cell * 0.2, Color(0, 0, 0, 0.25))
-		draw_circle(bc, cell * 0.18, Color(st[1]))
-		var bfs := int(cell * (0.22 if str(st[0]).length() > 1 else 0.26))
-		var tw := _font.get_string_size(st[0], HORIZONTAL_ALIGNMENT_LEFT, -1, bfs)
-		draw_string(_font, bc + Vector2(-tw.x * 0.5, bfs * 0.36), st[0], HORIZONTAL_ALIGNMENT_LEFT, -1, bfs, Color.WHITE)
+		var bd := cell * 0.42
+		var bc := Vector2(r.end.x - bd * 0.35, r.position.y + bd * 0.35)
+		bc.x = minf(bc.x, origin.x + cell * 8.0 - bd * 0.5)
+		bc.y = maxf(bc.y, origin.y + bd * 0.5)
+		if _badge_tex.has(badge_cls):
+			draw_texture_rect(_badge_tex[badge_cls], Rect2(bc - Vector2(bd, bd) * 0.5, Vector2(bd, bd)), false)
+		else:
+			draw_circle(bc, cell * 0.2, Color(st[1]))
+			var bfs := int(cell * 0.22)
+			var tw := _font.get_string_size(st[0], HORIZONTAL_ALIGNMENT_LEFT, -1, bfs)
+			draw_string(_font, bc + Vector2(-tw.x * 0.5, bfs * 0.36), st[0], HORIZONTAL_ALIGNMENT_LEFT, -1, bfs, Color.WHITE)
 
 	# dragged piece
 	if dragging and selected >= 0 and snap[selected] != 0:
