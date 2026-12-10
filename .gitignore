@@ -5,3 +5,5 @@
 /android/build/
 android/plugin/build/
 android/plugin/.gradle/
+server/data/
+server/chessd

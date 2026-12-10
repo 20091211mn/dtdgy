@@ -87,4 +87,13 @@ func _run() -> void:
 		w2 += 0.25
 	await create_timer(0.5).timeout
 	await _shot("8_cpu")
+	main._leave()
+	main.online_ratings = {"bullet": {"r": 1200, "prov": true}, "blitz": {"r": 1312, "prov": false}, "rapid": {"r": 1245, "prov": true}}
+	main._online_refresh_ratings()
+	main._show("online")
+	main.online_status.text = "Connected as Player"
+	main.online_tc_box.modulate.a = 1.0
+	main._relayout()
+	await create_timer(0.4).timeout
+	await _shot("9_online")
 	quit(0)

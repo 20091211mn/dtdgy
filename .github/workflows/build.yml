@@ -9,6 +9,7 @@ permissions:
   contents: write
 
 env:
+  SERVER_URL: ${{ vars.SERVER_URL }}
   GODOT_VERSION: "4.7.2"
   GODOT_CHANNEL: "stable"
 
@@ -64,6 +65,20 @@ jobs:
           godot --headless --path . --script res://tests/smoke_ui.gd 2>&1 | tee smoke.log || true
           if grep -E "SCRIPT ERROR|Parse Error" smoke.log; then echo "::error::runtime script errors"; exit 1; fi
           grep -q "FAILS: 0" smoke.log
+      - name: Server tests and online end-to-end
+        run: |
+          cd server
+          go vet ./...
+          go test ./...
+          go build -o /tmp/chessd .
+          cd ..
+          D=$(mktemp -d)
+          /tmp/chessd -addr 127.0.0.1:18080 -data "$D/a.json" > "$D/server.log" 2>&1 &
+          sleep 1
+          node server/test/e2e.mjs
+          godot --headless --path . --script res://tests/online_e2e.gd 2>&1 | tee online.log || true
+          if grep -E "SCRIPT ERROR|Parse Error|FAIL " online.log; then echo "::error::online e2e failed"; exit 1; fi
+          grep -q "result shows rating change" online.log
 
   build:
     needs: test
@@ -124,6 +139,7 @@ jobs:
           sed -i "s/const APP_BUILD := 0/const APP_BUILD := ${GITHUB_RUN_NUMBER}/" scripts/appinfo.gd
           sed -i "s/const CONTENT_BUILD := 0/const CONTENT_BUILD := ${GITHUB_RUN_NUMBER}/" scripts/content_version.gd
           grep -n "BUILD :=" scripts/appinfo.gd scripts/content_version.gd
+          if [ -n "${SERVER_URL}" ]; then sed -i "s|const DEFAULT_URL := \".*\"|const DEFAULT_URL := \"${SERVER_URL}\"|" scripts/online.gd; fi
 
       - name: Import project
         run: |
@@ -201,6 +217,7 @@ jobs:
         run: |
           sed -i '' "s/const APP_BUILD := 0/const APP_BUILD := ${GITHUB_RUN_NUMBER}/" scripts/appinfo.gd
           sed -i '' "s/const CONTENT_BUILD := 0/const CONTENT_BUILD := ${GITHUB_RUN_NUMBER}/" scripts/content_version.gd
+          if [ -n "${SERVER_URL}" ]; then sed -i '' "s|const DEFAULT_URL := \".*\"|const DEFAULT_URL := \"${SERVER_URL}\"|" scripts/online.gd; fi
       - name: Export Xcode project
         run: |
           G="$PWD/Godot.app/Contents/MacOS/Godot"

@@ -5,6 +5,16 @@ extends RefCounted
 static var language := "en"
 
 const AR := {
+	"Play online": "العب أونلاين",
+	"Cancel search": "إلغاء البحث",
+	"Leaderboard": "قائمة المتصدرين",
+	"Server address": "عنوان الخادم",
+	"Connected as %s": "متصل باسم %s",
+	"New game": "مباراة جديدة",
+	"Game aborted": "أُلغيت المباراة",
+	"Bullet": "رصاصة",
+	"Blitz": "خاطف",
+	"Rapid": "سريع",
 	"Play vs computer": "العب ضد الكمبيوتر",
 	"Computer": "الكمبيوتر",
 	"Beginner": "مبتدئ",

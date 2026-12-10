@@ -16,8 +16,20 @@ const SETTINGS := "user://settings.cfg"
 
 # --- game state
 var board := ChessBoard.new()
-var mode := "local"          # "local", "cpu" or "net"
+var mode := "local"          # "local", "cpu", "net" or "online"
 var cpu_level := 1
+var online: OnlineClient
+var online_root: Control
+var online_status: Label
+var online_url_edit: LineEdit
+var online_rating_lbl: Label
+var online_tc_box: GridContainer
+var online_cancel: Button
+var online_lb: RichTextLabel
+var online_game_id := ""
+var online_ratings := {}
+var online_searching := false
+var online_token := ""
 var level_opt: OptionButton
 var my_color := 0            # W / B in net games, 0 for local (hot-seat)
 var names := ["White", "Black"]
@@ -82,6 +94,8 @@ func _ready() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS) == OK:
 		player_name = str(cfg.get_value("main", "name", "Player"))
+		online_token = str(cfg.get_value("main", "online_token", ""))
+		OnlineClient.saved_url = str(cfg.get_value("main", "server_url", ""))
 		I18n.set_language(str(cfg.get_value("main", "lang", I18n.default_language())))
 	else:
 		I18n.set_language(I18n.default_language())
@@ -95,8 +109,16 @@ func _ready() -> void:
 	_build_sounds()
 	_build_menu()
 	_build_lobby()
+	_build_online()
 	_build_game()
 	_build_dialogs()
+	online = OnlineClient.new()
+	online.token = online_token
+	if OnlineClient.saved_url != "":
+		online.url = OnlineClient.saved_url
+	add_child(online)
+	online.message.connect(_on_online_message)
+	online.closed.connect(_on_online_closed)
 	resized.connect(_relayout)
 	get_window().size_changed.connect(_relayout)
 	Net.connected.connect(_on_net_connected)
@@ -116,7 +138,7 @@ func _process(delta: float) -> void:
 	clock[idx] -= delta * 1000.0
 	if clock[idx] <= 0.0:
 		clock[idx] = 0.0
-		if mode == "local" or board.turn == my_color:
+		if mode == "local" or (mode != "online" and board.turn == my_color):
 			_timeout(board.turn)
 	_update_clocks()
 
@@ -163,6 +185,7 @@ func _btn(text: String, cb: Callable, primary: bool = false) -> Button:
 func _show(which: String) -> void:
 	menu_root.visible = which == "menu"
 	lobby_root.visible = which == "lobby"
+	online_root.visible = which == "online"
 	game_root.visible = which == "game"
 
 
@@ -187,6 +210,9 @@ func _save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("main", "name", player_name)
 	cfg.set_value("main", "lang", I18n.language)
+	cfg.set_value("main", "online_token", online_token)
+	if online != null:
+		cfg.set_value("main", "server_url", online.url)
 	cfg.save(SETTINGS)
 
 
@@ -244,7 +270,8 @@ func _build_menu() -> void:
 		level_opt.add_item(lv)
 	level_opt.select(1)
 	v.add_child(level_opt)
-	v.add_child(_btn("Play vs computer", _start_cpu, true))
+	v.add_child(_btn("Play online", _open_online, true))
+	v.add_child(_btn("Play vs computer", _start_cpu))
 	v.add_child(_btn("Play on this device", _start_local))
 	v.add_child(_btn("Host LAN game", func(): _open_lobby("host_lan")))
 	v.add_child(_btn("Join LAN game", func(): _open_lobby("join_lan")))
@@ -828,15 +855,17 @@ func _apply_move(m: int, remote: bool) -> void:
 		clock[ChessBoard.ci(mover)] += inc_s * 1000.0
 	if mode == "net" and not remote:
 		Net.send({"t": "move", "uci": info["uci"], "clock": clock[ChessBoard.ci(mover)]})
+	elif mode == "online" and not remote:
+		online.send({"t": "move", "uci": info["uci"]})
 	view_ply = sans.size()
 	_enqueue_job(fen_before, info["uci"], sans.size())
 	var reason := board.result_reason()
 	if reason == "":
 		_sfx("check" if info["check"] else ("capture" if info["capture"] else ("castle" if info["castle"] else "move")))
 	_refresh_all(true)
-	if reason != "":
+	if reason != "" and mode != "online":
 		_end_by_rules(reason)
-	else:
+	elif reason == "":
 		_maybe_cpu_move()
 
 
@@ -863,6 +892,7 @@ func _finish(code: String, headline: String) -> void:
 	result_label.text = headline
 	result_panel.show()
 	rematch_btn.disabled = mode == "net" and Net.mode == Net.Mode.NONE
+	rematch_btn.text = tr("New game") if mode == "online" else tr("Rematch")
 	board_view.clear_selection()
 	board_view.interactive = false
 	_sfx("end")
@@ -879,6 +909,9 @@ func _timeout(loser: int) -> void:
 func _on_resign_pressed() -> void:
 	if not game_active:
 		return
+	if mode == "online":
+		_confirm(tr("Do you want to resign?"), func(): online.send({"t": "resign"}))
+		return
 	_confirm(tr("Do you want to resign?"), func():
 		var loser: int = board.turn if mode == "local" else my_color
 		var white_wins := loser == B
@@ -892,6 +925,9 @@ func _on_draw_pressed() -> void:
 		return
 	if mode == "local":
 		_confirm(tr("Agree to a draw?"), func(): _finish("1/2-1/2", tr("Draw agreed")))
+	elif mode == "online":
+		online.send({"t": "draw", "kind": "offer"})
+		_toast(tr("Draw offer sent"))
 	elif mode == "cpu":
 		var cp_white: int = evals[evals.size() - 1]
 		var comp_cp := -cp_white if my_color == W else cp_white   # computer's view
@@ -905,6 +941,10 @@ func _on_draw_pressed() -> void:
 
 
 func _on_rematch_pressed() -> void:
+	if mode == "online":
+		result_panel.hide()
+		_show("online")
+		return
 	if mode == "local":
 		var tc := [base_s, inc_s]
 		_start_game("local", 0, tc[0], tc[1])
@@ -927,6 +967,11 @@ func _on_menu_pressed() -> void:
 
 
 func _leave() -> void:
+	if mode == "online":
+		if game_active:
+			online.send({"t": "resign"})
+		online.close_connection()
+		online_searching = false
 	game_active = false
 	game_id += 1
 	jobs.clear()
@@ -934,6 +979,251 @@ func _leave() -> void:
 	Net.close()
 	result_panel.hide()
 	_show("menu")
+
+
+# ================================================================ online play
+
+const ONLINE_TCS := [[60, 0, "1 + 0"], [120, 1, "2 + 1"], [180, 0, "3 + 0"], [300, 0, "5 + 0"], [600, 0, "10 + 0"], [900, 10, "15 + 10"]]
+
+
+func _build_online() -> void:
+	online_root = MarginContainer.new()
+	online_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for side_name in ["left", "right", "top", "bottom"]:
+		online_root.add_theme_constant_override("margin_" + side_name, 16)
+	add_child(online_root)
+	var sc := ScrollContainer.new()
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	online_root.add_child(sc)
+	var center := CenterContainer.new()
+	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.add_child(center)
+	var v := VBoxContainer.new()
+	v.custom_minimum_size = Vector2(400, 0)
+	v.add_theme_constant_override("separation", 14)
+	center.add_child(v)
+	var title := Label.new()
+	title.text = "Play online"
+	title.add_theme_font_size_override("font_size", 40)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(title)
+	online_status = Label.new()
+	online_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	online_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(online_status)
+	online_rating_lbl = Label.new()
+	online_rating_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	online_rating_lbl.add_theme_font_size_override("font_size", 22)
+	v.add_child(online_rating_lbl)
+	online_tc_box = GridContainer.new()
+	online_tc_box.columns = 2
+	online_tc_box.add_theme_constant_override("h_separation", 10)
+	online_tc_box.add_theme_constant_override("v_separation", 10)
+	for tc in ONLINE_TCS:
+		var b := _btn(tc[2], func(): _online_queue(tc[0], tc[1]), true)
+		b.custom_minimum_size = Vector2(190, 64)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		online_tc_box.add_child(b)
+	v.add_child(online_tc_box)
+	online_cancel = _btn("Cancel search", func():
+		online.send({"t": "cancel"}))
+	online_cancel.visible = false
+	v.add_child(online_cancel)
+	v.add_child(_btn("Leaderboard", func(): online.send({"t": "leaderboard", "cat": "blitz"})))
+	online_lb = RichTextLabel.new()
+	online_lb.bbcode_enabled = true
+	online_lb.fit_content = true
+	online_lb.scroll_active = false
+	online_lb.visible = false
+	v.add_child(online_lb)
+	online_url_edit = LineEdit.new()
+	online_url_edit.placeholder_text = "Server address"
+	online_url_edit.custom_minimum_size = Vector2(0, 44)
+	online_url_edit.text_submitted.connect(func(t): _online_set_url(t))
+	online_url_edit.focus_exited.connect(func(): _online_set_url(online_url_edit.text))
+	v.add_child(online_url_edit)
+	v.add_child(_btn("Back", func():
+		online.close_connection()
+		online_searching = false
+		_show("menu")))
+
+
+func _online_set_url(t: String) -> void:
+	t = t.strip_edges()
+	if t == "" or t == online.url:
+		return
+	online.url = t
+	_save_settings()
+	online.close_connection()
+	_online_connect()
+
+
+func _open_online() -> void:
+	online_url_edit.text = online.url
+	online_lb.visible = false
+	_show("online")
+	_online_connect()
+	_relayout()
+
+
+func _online_connect() -> void:
+	online.wanted_name = player_name
+	online.token = online_token
+	online.auto_reconnect = true
+	online_status.text = tr("Connecting...")
+	online_tc_box.modulate.a = 0.4
+	online.open_connection()
+
+
+func _online_queue(base: int, inc: int) -> void:
+	if not online.is_open():
+		_toast(tr("Connection failed"))
+		return
+	online_searching = true
+	online.send({"t": "queue", "base": base, "inc": inc})
+
+
+func _online_refresh_ratings() -> void:
+	var parts: Array = []
+	for cat in ["bullet", "blitz", "rapid"]:
+		if online_ratings.has(cat):
+			var r: Dictionary = online_ratings[cat]
+			parts.append("%s %d%s" % [tr(String(cat).capitalize()), int(r["r"]), "?" if r.get("prov", false) else ""])
+	online_rating_lbl.text = "   ".join(parts)
+
+
+func _on_online_closed() -> void:
+	online_tc_box.modulate.a = 0.4
+	online_searching = false
+	online_cancel.visible = false
+	if game_active and mode == "online":
+		_toast(tr("Disconnected."))
+	else:
+		online_status.text = tr("Connection failed")
+
+
+func _online_name(n: String, r: int, prov: bool) -> String:
+	return "%s (%d%s)" % [n, r, "?" if prov else ""]
+
+
+func _online_sync(d: Dictionary) -> void:
+	var moves: Array = d["moves"] if d.get("moves") is Array else []
+	var cur := (online_game_id == str(d["id"]) and mode == "online" and game_active)
+	if not cur:
+		online_game_id = str(d["id"])
+		var color: int = int(d["color"])
+		names = [_online_name(d["white"], int(d["wr"]), d["wprov"]), _online_name(d["black"], int(d["br"]), d["bprov"])]
+		_start_game("online", W if color > 0 else B, int(d["base"]), int(d["inc"]))
+	for u in moves.slice(sans.size()):
+		_online_play_uci(str(u))
+	clock = [float(d["wms"]), float(d["bms"])]
+	_update_clocks()
+
+
+func _online_play_uci(u: String) -> bool:
+	for m in board.legal_moves():
+		if board.uci(m) == u:
+			_apply_move(m, true)
+			return true
+	return false
+
+
+func _on_online_message(d: Dictionary) -> void:
+	match str(d.get("t", "")):
+		"welcome":
+			online_token = str(d["token"])
+			player_name = str(d["name"])
+			if name_edit != null:
+				name_edit.text = player_name
+			_save_settings()
+			online_ratings = d["ratings"]
+			_online_refresh_ratings()
+			online_status.text = tr("Connected as %s") % player_name
+			online_tc_box.modulate.a = 1.0
+		"queued":
+			online_searching = true
+			online_status.text = tr("Searching...")
+			online_cancel.visible = true
+			online_tc_box.modulate.a = 0.4
+		"unqueued":
+			online_searching = false
+			online_cancel.visible = false
+			online_status.text = tr("Connected as %s") % player_name
+			online_tc_box.modulate.a = 1.0
+		"game":
+			online_searching = false
+			online_cancel.visible = false
+			_online_sync(d)
+		"move":
+			if mode == "online" and game_active:
+				if int(d["ply"]) > sans.size():
+					_online_play_uci(str(d["uci"]))
+				clock = [float(d["wms"]), float(d["bms"])]
+				_update_clocks()
+		"end":
+			if mode != "online" or not game_active:
+				return
+			clock = [float(d["wms"]), float(d["bms"])]
+			_online_end(d)
+		"draw_offer":
+			if game_active and mode == "online":
+				_confirm(tr("Your opponent offers a draw. Accept?"),
+					func(): online.send({"t": "draw", "kind": "accept"}),
+					func(): online.send({"t": "draw", "kind": "decline"}))
+		"draw_declined":
+			_toast(tr("Draw declined"))
+		"opp_left":
+			_toast(tr("Opponent disconnected"))
+		"opp_back":
+			_toast(tr("Opponent connected."))
+		"leaderboard":
+			var t := "[center][b]%s[/b][/center]\n" % tr("Blitz")
+			var i := 1
+			for row in d["rows"]:
+				t += "%d. %s  [b]%d[/b]\n" % [i, row["name"], int(row["r"])]
+				i += 1
+			if d["rows"].is_empty():
+				t += "-"
+			online_lb.text = t
+			online_lb.visible = true
+		"error":
+			_toast(str(d.get("msg", "")))
+
+
+func _online_end(d: Dictionary) -> void:
+	var result := str(d["result"])
+	var reason := str(d["reason"])
+	var headline := ""
+	var white_name: String = names[0]
+	var black_name: String = names[1]
+	match reason:
+		"aborted":
+			headline = tr("Game aborted")
+		"checkmate":
+			headline = tr("Checkmate! %s wins") % (white_name if result == "1-0" else black_name)
+		"timeout":
+			headline = tr("%s wins on time") % (white_name if result == "1-0" else black_name)
+		"resignation":
+			headline = tr("%s wins by resignation") % (white_name if result == "1-0" else black_name)
+		"abandoned":
+			headline = tr("Opponent disconnected")
+		"stalemate":
+			headline = tr("Stalemate - draw")
+		"insufficient material", "timeout vs insufficient material":
+			headline = tr("Draw by insufficient material")
+		"fifty-move rule":
+			headline = tr("Draw by the 50-move rule")
+		"repetition":
+			headline = tr("Draw by threefold repetition")
+		_:
+			headline = tr("Draw agreed")
+	if d.has("wdelta"):
+		var mine: int = int(d["wdelta"]) if my_color == W else int(d["bdelta"])
+		var now_r: int = int(d["wr"]) if my_color == W else int(d["br"])
+		headline += "\n%d (%s%d)" % [now_r, "+" if mine >= 0 else "", mine]
+	_finish(result, headline)
+	online.send({"t": "ping"})
 
 
 # ================================================================ analysis queue
