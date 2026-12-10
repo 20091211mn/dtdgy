@@ -41,12 +41,15 @@ func _black() -> Control:
 
 func _process(delta: float) -> bool:
 	if done:
-		if a.job_busy or b.job_busy:
+		if qf < 5 and (a.job_busy or b.job_busy) and t < 38.0:
+			t += delta
 			return false
 		qf += 1
 		if qf == 5:
 			a.queue_free()
 			b.queue_free()
+			a = null
+			b = null
 		if qf > 8:
 			quit(fails)
 		return false
