@@ -65,6 +65,11 @@ jobs:
           godot --headless --path . --script res://tests/smoke_ui.gd 2>&1 | tee smoke.log || true
           if grep -E "SCRIPT ERROR|Parse Error" smoke.log; then echo "::error::runtime script errors"; exit 1; fi
           grep -q "FAILS: 0" smoke.log
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Cloudflare server logic tests
+        run: node --experimental-strip-types cloudflare/test/run.ts
       - name: Server tests and online end-to-end
         run: |
           cd server

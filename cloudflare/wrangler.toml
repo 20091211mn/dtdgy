@@ -1,0 +1,11 @@
+name = "chess-server"
+main = "src/index.ts"
+compatibility_date = "2025-06-01"
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "ChessHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChessHub"]

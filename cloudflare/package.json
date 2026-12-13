@@ -1,0 +1,13 @@
+{
+  "name": "chess-server-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "test": "node --experimental-strip-types test/run.ts"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}
