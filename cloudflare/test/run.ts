@@ -81,6 +81,7 @@ const gp = p.take("game"); q.take("game");
 const [w2, b2] = gp.color === 1 ? [p, q] : [q, p];
 w2.send({ t: "resign" });
 assert.equal(w2.take("end").reason, "aborted");
+b2.take("end");
 p.send({ t: "queue", base: 600, inc: 5 }); q.send({ t: "queue", base: 600, inc: 5 });
 const gp2 = p.take("game"); q.take("game");
 const [w3, b3] = gp2.color === 1 ? [p, q] : [q, p];
