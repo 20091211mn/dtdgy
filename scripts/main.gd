@@ -18,6 +18,10 @@ const SETTINGS := "user://settings.cfg"
 var board := ChessBoard.new()
 var mode := "local"          # "local", "cpu", "net" or "online"
 var cpu_level := 1
+var board_theme := "green"
+var sound_on := true
+var theme_opt: OptionButton
+var sound_chk: CheckButton
 var online: OnlineClient
 var online_root: Control
 var online_status: Label
@@ -95,6 +99,8 @@ func _ready() -> void:
 	if cfg.load(SETTINGS) == OK:
 		player_name = str(cfg.get_value("main", "name", "Player"))
 		online_token = str(cfg.get_value("main", "online_token", ""))
+		board_theme = str(cfg.get_value("main", "board_theme", "green"))
+		sound_on = bool(cfg.get_value("main", "sound_on", true))
 		OnlineClient.saved_url = str(cfg.get_value("main", "server_url", ""))
 		I18n.set_language(str(cfg.get_value("main", "lang", I18n.default_language())))
 	else:
@@ -211,6 +217,8 @@ func _save_settings() -> void:
 	cfg.set_value("main", "name", player_name)
 	cfg.set_value("main", "lang", I18n.language)
 	cfg.set_value("main", "online_token", online_token)
+	cfg.set_value("main", "board_theme", board_theme)
+	cfg.set_value("main", "sound_on", sound_on)
 	if online != null:
 		cfg.set_value("main", "server_url", online.url)
 	cfg.save(SETTINGS)
@@ -248,6 +256,30 @@ func _build_menu() -> void:
 	name_edit.custom_minimum_size = Vector2(0, 48)
 	name_edit.text_changed.connect(func(t): player_name = t if t.strip_edges() != "" else "Player")
 	v.add_child(name_edit)
+
+	var look := HBoxContainer.new()
+	look.add_theme_constant_override("separation", 10)
+	theme_opt = OptionButton.new()
+	theme_opt.custom_minimum_size = Vector2(0, 48)
+	theme_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var names_t := ["Green board", "Brown board", "Blue board", "Purple board"]
+	for tn in names_t:
+		theme_opt.add_item(tn)
+	theme_opt.select(maxi(BoardView.THEMES.keys().find(board_theme), 0))
+	theme_opt.item_selected.connect(func(i):
+		board_theme = BoardView.THEMES.keys()[i]
+		if board_view != null:
+			board_view.set_theme_name(board_theme)
+		_save_settings())
+	look.add_child(theme_opt)
+	sound_chk = CheckButton.new()
+	sound_chk.text = "Sound"
+	sound_chk.button_pressed = sound_on
+	sound_chk.toggled.connect(func(on):
+		sound_on = on
+		_save_settings())
+	look.add_child(sound_chk)
+	v.add_child(look)
 
 	time_opt = OptionButton.new()
 	time_opt.custom_minimum_size = Vector2(0, 48)
@@ -513,11 +545,23 @@ func _make_card() -> Dictionary:
 	pc.add_theme_stylebox_override("panel", _flat(Color("#302e2b"), 6, 4))
 	var h := HBoxContainer.new()
 	pc.add_child(h)
+	var nbox := VBoxContainer.new()
+	nbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nbox.add_theme_constant_override("separation", 0)
+	h.add_child(nbox)
 	var nm := Label.new()
 	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	nm.add_theme_font_size_override("font_size", 24)
 	nm.clip_text = true
-	h.add_child(nm)
+	nbox.add_child(nm)
+	var capbox := HBoxContainer.new()
+	capbox.add_theme_constant_override("separation", -6)
+	capbox.custom_minimum_size = Vector2(0, 22)
+	nbox.add_child(capbox)
+	var capn := Label.new()
+	capn.add_theme_font_size_override("font_size", 16)
+	capn.add_theme_color_override("font_color", Color("#a7a6a2"))
+	capbox.add_child(capn)
 	var cp := PanelContainer.new()
 	cp.custom_minimum_size = Vector2(130, 0)
 	h.add_child(cp)
@@ -525,7 +569,7 @@ func _make_card() -> Dictionary:
 	ck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	ck.add_theme_font_size_override("font_size", 30)
 	cp.add_child(ck)
-	return {"panel": pc, "name": nm, "clock": ck, "clock_panel": cp}
+	return {"panel": pc, "name": nm, "clock": ck, "clock_panel": cp, "cap": capbox, "capn": capn}
 
 
 func _build_game() -> void:
@@ -558,6 +602,7 @@ func _build_game() -> void:
 	ar.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	board_area.add_child(ar)
 	board_view = BoardView.new()
+	board_view.set_theme_name(board_theme)
 	board_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	board_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	board_view.can_pick = _can_pick
@@ -1395,7 +1440,58 @@ func _update_clocks() -> void:
 		card["clock"].add_theme_color_override("font_color", Color("#262522") if running else Color("#c3c2c1"))
 
 
+const PIECE_PTS := {"p": 1, "n": 3, "b": 3, "r": 5, "q": 9}
+const START_COUNT := {"p": 8, "n": 2, "b": 2, "r": 2, "q": 1}
+
+
+func _update_captured() -> void:
+	if fens.is_empty():
+		return
+	var fen: String = fens[clampi(view_ply, 0, fens.size() - 1)]
+	var counts := {}
+	for ch in fen.split(" ")[0]:
+		if ch != "/" and not ch.is_valid_int():
+			counts[ch] = int(counts.get(ch, 0)) + 1
+	var pts := {W: 0, B: 0}   # points captured BY this colour
+	var lost := {W: [], B: []}  # piece letters lost BY each colour (captured by the other)
+	for pc in "pnbrq":
+		var w_have := int(counts.get(pc.to_upper(), 0))
+		var b_have := int(counts.get(pc, 0))
+		for _i in maxi(int(START_COUNT[pc]) - w_have, 0):
+			lost[W].append(pc)
+			pts[B] += int(PIECE_PTS[pc])
+		for _i in maxi(int(START_COUNT[pc]) - b_have, 0):
+			lost[B].append(pc)
+			pts[W] += int(PIECE_PTS[pc])
+	for i in 2:
+		var card: Dictionary = cards[i]
+		if not card.has("color"):
+			continue
+		var color: int = card["color"]
+		var capbox: HBoxContainer = card["cap"]
+		for ch in capbox.get_children():
+			if ch != card["capn"]:
+				capbox.remove_child(ch)
+				ch.queue_free()
+		var opp := -color
+		# pieces this colour has captured = pieces the opponent lost
+		var prefix := "b" if color == W else "w"
+		for pc in lost[opp]:
+			var path := "res://assets/pieces/%s%s.png" % [prefix, pc]
+			if ResourceLoader.exists(path):
+				var tr_ := TextureRect.new()
+				tr_.texture = load(path)
+				tr_.custom_minimum_size = Vector2(22, 22)
+				tr_.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				tr_.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				capbox.add_child(tr_)
+				capbox.move_child(tr_, capbox.get_child_count() - 2 if capbox.get_child_count() > 1 else 0)
+		var diff := int(pts[color]) - int(pts[opp])
+		card["capn"].text = ("  +%d" % diff) if diff > 0 else ""
+
+
 func _refresh_move_list() -> void:
+	_update_captured()
 	var t := ""
 	for i in sans.size():
 		if i % 2 == 0:
@@ -1501,7 +1597,7 @@ func _build_sounds() -> void:
 
 
 func _sfx(sfx_name: String) -> void:
-	if not sounds.has(sfx_name):
+	if not sound_on or not sounds.has(sfx_name):
 		return
 	for p in players:
 		if not p.playing:

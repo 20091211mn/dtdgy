@@ -5,6 +5,11 @@ extends RefCounted
 static var language := "en"
 
 const AR := {
+	"Green board": "لوح أخضر",
+	"Brown board": "لوح بني",
+	"Blue board": "لوح أزرق",
+	"Purple board": "لوح بنفسجي",
+	"Sound": "الصوت",
 	"Play online": "العب أونلاين",
 	"Cancel search": "إلغاء البحث",
 	"Leaderboard": "قائمة المتصدرين",

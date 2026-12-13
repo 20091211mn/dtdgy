@@ -26,6 +26,13 @@ const CLS_STYLE := {
 }
 const PROMO_ORDER := [5, 2, 4, 3]
 
+const THEMES := {
+	"green": ["#ebecd0", "#739552"],
+	"brown": ["#f0d9b5", "#b58863"],
+	"blue": ["#dee3e6", "#8ca2ad"],
+	"purple": ["#efefef", "#8877b7"],
+}
+
 var light_color := Color("#ebecd0")
 var dark_color := Color("#739552")
 var last_move_color := Color(1.0, 1.0, 0.2, 0.5)
@@ -37,6 +44,14 @@ var can_pick: Callable     # (sq: int) -> bool
 
 var snap := PackedInt32Array()
 var last_from := -1
+
+
+func set_theme_name(n: String) -> void:
+	if THEMES.has(n):
+		light_color = Color(THEMES[n][0])
+		dark_color = Color(THEMES[n][1])
+		queue_redraw()
+
 var last_to := -1
 var check_sq := -1
 var selected := -1
