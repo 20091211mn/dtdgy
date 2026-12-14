@@ -27,14 +27,15 @@ const CLS_STYLE := {
 const PROMO_ORDER := [5, 2, 4, 3]
 
 const THEMES := {
+	"wood": ["#ecd7b2", "#a97c50"],
 	"green": ["#ebecd0", "#739552"],
 	"brown": ["#f0d9b5", "#b58863"],
 	"blue": ["#dee3e6", "#8ca2ad"],
 	"purple": ["#efefef", "#8877b7"],
 }
 
-var light_color := Color("#ebecd0")
-var dark_color := Color("#739552")
+var light_color := Color("#ecd7b2")
+var dark_color := Color("#a97c50")
 var last_move_color := Color(1.0, 1.0, 0.2, 0.5)
 
 var flipped := false

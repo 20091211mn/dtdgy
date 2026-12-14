@@ -71,6 +71,8 @@ const AR := {
 	"No clock": "بدون ساعة",
 	"Connect": "اتصال",
 	"Back": "رجوع",
+	"Options": "خيارات",
+	"Forward": "التالي",
 	"Flip": "قلب",
 	"Draw": "تعادل",
 	"Resign": "استسلام",

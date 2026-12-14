@@ -18,7 +18,7 @@ const SETTINGS := "user://settings.cfg"
 var board := ChessBoard.new()
 var mode := "local"          # "local", "cpu", "net" or "online"
 var cpu_level := 1
-var board_theme := "green"
+var board_theme := "wood"
 var sound_on := true
 var theme_opt: OptionButton
 var sound_chk: CheckButton
@@ -80,6 +80,9 @@ var side: VBoxContainer
 var side_wrap: MarginContainer
 var cards: Array = []        # [top, bottom] card dictionaries
 var move_list: RichTextLabel
+var move_strip: RichTextLabel
+var side_spacer: Control
+var bar_buttons: Array = []
 var info_label: RichTextLabel
 var review_label: RichTextLabel
 var compact := false
@@ -109,7 +112,7 @@ func _ready() -> void:
 	if cfg.load(SETTINGS) == OK:
 		player_name = str(cfg.get_value("main", "name", "Player"))
 		online_token = str(cfg.get_value("main", "online_token", ""))
-		board_theme = str(cfg.get_value("main", "board_theme", "green"))
+		board_theme = str(cfg.get_value("main", "board_theme", "wood"))
 		sound_on = bool(cfg.get_value("main", "sound_on", true))
 		OnlineClient.saved_url = str(cfg.get_value("main", "server_url", ""))
 		I18n.set_language(str(cfg.get_value("main", "lang", I18n.default_language())))
@@ -738,7 +741,7 @@ func _make_card() -> Dictionary:
 	pc.add_child(h)
 	var av := PanelContainer.new()
 	av.add_theme_stylebox_override("panel", UI.box(UI.RAISED, 10, 8, 8))
-	var avi := UI.icon_rect("person", 32, UI.MUTED)
+	var avi := UI.icon_rect("person", 26, UI.MUTED)
 	av.add_child(avi)
 	h.add_child(av)
 	var nbox := VBoxContainer.new()
@@ -748,7 +751,7 @@ func _make_card() -> Dictionary:
 	h.add_child(nbox)
 	var nm := Label.new()
 	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	nm.add_theme_font_size_override("font_size", 22)
+	nm.add_theme_font_size_override("font_size", 20)
 	nm.clip_text = true
 	nbox.add_child(nm)
 	var capbox := HBoxContainer.new()
@@ -766,7 +769,7 @@ func _make_card() -> Dictionary:
 	h.add_child(cp)
 	var ck := Label.new()
 	ck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	ck.add_theme_font_size_override("font_size", 28)
+	ck.add_theme_font_size_override("font_size", 26)
 	cp.add_child(ck)
 	return {"panel": pc, "name": nm, "clock": ck, "clock_panel": cp, "cap": capbox, "capn": capn, "avatar": avi}
 
@@ -787,6 +790,19 @@ func _build_game() -> void:
 	board_col.add_theme_constant_override("separation", 10)
 	game_box.add_child(board_col)
 	cards = [_make_card(), _make_card()]
+	move_strip = RichTextLabel.new()
+	move_strip.bbcode_enabled = true
+	move_strip.scroll_active = false
+	move_strip.autowrap_mode = TextServer.AUTOWRAP_OFF
+	move_strip.clip_contents = true
+	move_strip.custom_minimum_size = Vector2(0, 40)
+	move_strip.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	move_strip.text_direction = Control.TEXT_DIRECTION_LTR
+	move_strip.add_theme_font_size_override("normal_font_size", 18)
+	move_strip.add_theme_stylebox_override("normal", UI.box(UI.SURFACE, 0, 12, 8))
+	move_strip.meta_underlined = false
+	move_strip.meta_clicked.connect(func(meta): _goto(int(str(meta))))
+	board_col.add_child(move_strip)
 	board_col.add_child(cards[0]["panel"])
 	board_area = HBoxContainer.new()
 	board_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -829,6 +845,9 @@ func _build_game() -> void:
 	move_list.add_theme_font_size_override("normal_font_size", 22)
 	move_list.add_theme_font_size_override("bold_font_size", 22)
 	side.add_child(move_list)
+	side_spacer = Control.new()
+	side_spacer.size_flags_vertical = Control.SIZE_FILL
+	side.add_child(side_spacer)
 	review_label = RichTextLabel.new()
 	review_label.bbcode_enabled = true
 	review_label.fit_content = true
@@ -859,12 +878,19 @@ func _build_game() -> void:
 		["half", "Draw", _on_draw_pressed],
 		["flag", "Resign", _on_resign_pressed],
 	]
+	var labels := ["Options", "Flip", "Back", "Forward", "Draw", "Resign"]
+	var li := 0
 	for spec in specs:
 		var b := Button.new()
 		b.theme_type_variation = "Bar"
 		b.icon = UI.icon(spec[0])
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		b.custom_minimum_size = Vector2(0, 62)
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.text = tr(labels[li])
+		b.add_theme_font_size_override("font_size", 13)
+		b.clip_text = true
+		li += 1
+		b.custom_minimum_size = Vector2(0, 68)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.tooltip_text = spec[1]
 		b.pressed.connect(spec[2])
@@ -960,6 +986,9 @@ func _relayout() -> void:
 		if not classes.is_empty():
 			_refresh_review()
 	game_box.vertical = portrait
+	move_strip.visible = portrait
+	move_list.visible = not portrait
+	side_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL if portrait else Control.SIZE_FILL
 	board_area.size_flags_vertical = Control.SIZE_FILL
 	if portrait:
 		var avail := lsz.x
@@ -1698,6 +1727,17 @@ func _refresh_move_list() -> void:
 			t += "[url=%d]%s[/url]" % [i + 1, label]
 		t += "   " if i % 2 == 0 else "\n"
 	move_list.text = t
+	var st := ""
+	var start := maxi(0, (view_ply - 8) / 2 * 2)
+	for i in range(start, sans.size()):
+		if i % 2 == 0:
+			st += "[color=#8b8987]%d.[/color]" % (i / 2 + 1)
+		var lab: String = str(sans[i])
+		if i + 1 == view_ply:
+			st += "[bgcolor=#4b4845][url=%d] %s [/url][/bgcolor] " % [i + 1, lab]
+		else:
+			st += "[url=%d]%s[/url] " % [i + 1, lab]
+	move_strip.text = st
 	move_list.scroll_to_line.call_deferred(maxi(move_list.get_line_count() - 1, 0))
 
 
