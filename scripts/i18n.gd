@@ -5,6 +5,21 @@ extends RefCounted
 static var language := "en"
 
 const AR := {
+	"Vs computer": "ضد الكمبيوتر",
+	"Pass & play": "لاعبان بجهاز واحد",
+	"LAN": "شبكة محلية",
+	"Bluetooth": "بلوتوث",
+	"Play over LAN": "العب عبر الشبكة المحلية",
+	"Play over Bluetooth": "العب عبر البلوتوث",
+	"Start game": "ابدأ المباراة",
+	"Host game": "استضافة لعبة",
+	"Join game": "الانضمام للعبة",
+	"Settings": "الإعدادات",
+	"Level": "المستوى",
+	"Side": "الجانب",
+	"Time": "الوقت",
+	"Board": "اللوح",
+	"Random": "عشوائي",
 	"Green board": "لوح أخضر",
 	"Brown board": "لوح بني",
 	"Blue board": "لوح أزرق",

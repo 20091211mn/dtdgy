@@ -61,6 +61,14 @@ var player_name := "Player"
 
 # --- ui
 var menu_root: Control
+var setup_root: Control
+var settings_root: Control
+var setup_mode := "cpu"
+var setup_title: Label
+var setup_side_box: Control
+var setup_level_box: Control
+var setup_actions: VBoxContainer
+var screen_roots: Array = []
 var lobby_root: Control
 var game_root: Control
 var board_view: BoardView
@@ -69,6 +77,7 @@ var game_box: BoxContainer
 var board_col: VBoxContainer
 var board_area: HBoxContainer
 var side: VBoxContainer
+var side_wrap: MarginContainer
 var cards: Array = []        # [top, bottom] card dictionaries
 var move_list: RichTextLabel
 var info_label: RichTextLabel
@@ -81,6 +90,7 @@ var name_edit: LineEdit
 var time_opt: OptionButton
 var color_opt: OptionButton
 var lobby_status: Label
+var lobby_title: Label
 var lobby_ip: LineEdit
 var lobby_list: ItemList
 var lobby_connect: Button
@@ -105,8 +115,7 @@ func _ready() -> void:
 		I18n.set_language(str(cfg.get_value("main", "lang", I18n.default_language())))
 	else:
 		I18n.set_language(I18n.default_language())
-	theme = Theme.new()
-	theme.default_font_size = 18
+	theme = UI.make_theme()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var bg := ColorRect.new()
 	bg.color = BG
@@ -114,6 +123,8 @@ func _ready() -> void:
 	add_child(bg)
 	_build_sounds()
 	_build_menu()
+	_build_setup()
+	_build_settings()
 	_build_lobby()
 	_build_online()
 	_build_game()
@@ -175,14 +186,10 @@ func _flat(color: Color, radius: int = 6, pad: int = 10) -> StyleBoxFlat:
 func _btn(text: String, cb: Callable, primary: bool = false) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(0, 52)
-	var col := GREEN if primary else Color("#3c3a37")
-	b.add_theme_stylebox_override("normal", _flat(col))
-	b.add_theme_stylebox_override("hover", _flat(col.lightened(0.1)))
-	b.add_theme_stylebox_override("pressed", _flat(col.darkened(0.15)))
-	b.add_theme_stylebox_override("disabled", _flat(Color("#2b2926")))
-	b.add_theme_color_override("font_color", Color.WHITE)
-	b.add_theme_color_override("font_disabled_color", Color("#6d6b69"))
+	b.custom_minimum_size = Vector2(0, 56)
+	if primary:
+		b.theme_type_variation = "Primary"
+		b.custom_minimum_size = Vector2(0, 64)
 	if cb.is_valid():
 		b.pressed.connect(cb)
 	return b
@@ -190,6 +197,8 @@ func _btn(text: String, cb: Callable, primary: bool = false) -> Button:
 
 func _show(which: String) -> void:
 	menu_root.visible = which == "menu"
+	setup_root.visible = which == "setup"
+	settings_root.visible = which == "settings"
 	lobby_root.visible = which == "lobby"
 	online_root.visible = which == "online"
 	game_root.visible = which == "game"
@@ -226,96 +235,277 @@ func _save_settings() -> void:
 
 # ================================================================ menu & lobby
 
-func _build_menu() -> void:
-	menu_root = MarginContainer.new()
-	menu_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	for side_name in ["left", "right", "top", "bottom"]:
-		menu_root.add_theme_constant_override("margin_" + side_name, 16)
-	add_child(menu_root)
+func _screen_shell(title_text: String, back: Callable) -> Dictionary:
+	var root := MarginContainer.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_set_margins(root, 16, 16, 16, 16)
+	add_child(root)
+	screen_roots.append(root)
 	var sc := ScrollContainer.new()
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	menu_root.add_child(sc)
-	var center := CenterContainer.new()
-	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	sc.add_child(center)
-	var v := VBoxContainer.new()
-	v.custom_minimum_size = Vector2(400, 0)
-	v.add_theme_constant_override("separation", 14)
-	center.add_child(v)
+	root.add_child(sc)
+	var holder := VBoxContainer.new()
+	holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(holder)
+	var col := VBoxContainer.new()
+	col.custom_minimum_size = Vector2(440, 0)
+	col.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	col.add_theme_constant_override("separation", 16)
+	holder.add_child(col)
+	var title: Label = null
+	if back.is_valid():
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 8)
+		var bk := Button.new()
+		bk.theme_type_variation = "Ghost"
+		bk.icon = UI.icon("left")
+		bk.custom_minimum_size = Vector2(52, 52)
+		bk.pressed.connect(back)
+		hb.add_child(bk)
+		title = Label.new()
+		title.text = title_text
+		title.add_theme_font_size_override("font_size", 30)
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb.add_child(title)
+		col.add_child(hb)
+	return {"root": root, "col": col, "title": title}
 
+
+func _section(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", 18)
+	l.add_theme_color_override("font_color", UI.MUTED)
+	return l
+
+
+func _hidden_opt(items: Array, selected: int) -> OptionButton:
+	var o := OptionButton.new()
+	for it in items:
+		o.add_item(it)
+	o.select(selected)
+	o.visible = false
+	add_child(o)
+	return o
+
+
+func _chip_row(labels: Array, selected: int, on_pick: Callable, columns: int, icons: Array = []) -> GridContainer:
+	var grid := GridContainer.new()
+	grid.columns = columns
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	var grp := ButtonGroup.new()
+	for i in labels.size():
+		var b := Button.new()
+		b.theme_type_variation = "Chip"
+		b.text = labels[i]
+		b.toggle_mode = true
+		b.button_group = grp
+		b.button_pressed = i == selected
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 56)
+		if i < icons.size() and icons[i] != "":
+			b.icon = UI.icon(icons[i]) if icons[i] in ["flip"] else load("res://assets/pieces/%s.png" % icons[i])
+			b.add_theme_constant_override("icon_max_width", 30)
+		var idx := i
+		b.pressed.connect(func(): on_pick.call(idx))
+		grid.add_child(b)
+	return grid
+
+
+func _build_menu() -> void:
+	var sh := _screen_shell("", Callable())
+	menu_root = sh["root"]
+	var v: VBoxContainer = sh["col"]
+	v.add_theme_constant_override("separation", 18)
+
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 12)
+	var logo := TextureRect.new()
+	logo.texture = load("res://assets/pieces/wn.png")
+	logo.custom_minimum_size = Vector2(52, 52)
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	hb.add_child(logo)
 	var title := Label.new()
-	title.text = "♞  Chess"
-	title.add_theme_font_size_override("font_size", 52)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(title)
+	title.text = "Chess"
+	title.add_theme_font_size_override("font_size", 40)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.add_child(title)
+	var gear := Button.new()
+	gear.theme_type_variation = "Ghost"
+	gear.icon = UI.icon("settings")
+	gear.custom_minimum_size = Vector2(56, 56)
+	gear.pressed.connect(func(): _show("settings"))
+	hb.add_child(gear)
+	v.add_child(hb)
 
+	var play := _btn("Play online", _open_online, true)
+	play.icon = UI.icon("bolt")
+	play.custom_minimum_size = Vector2(0, 84)
+	play.add_theme_constant_override("icon_max_width", 34)
+	v.add_child(play)
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 14)
+	for t in [["Vs computer", "computer", "cpu"], ["Pass & play", "people", "local"], ["LAN", "wifi", "lan"], ["Bluetooth", "bluetooth", "bt"]]:
+		var tile := Button.new()
+		tile.theme_type_variation = "Tile"
+		tile.text = t[0]
+		tile.icon = UI.icon(t[1])
+		tile.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tile.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		tile.expand_icon = false
+		tile.custom_minimum_size = Vector2(0, 132)
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var mode_id: String = t[2]
+		tile.pressed.connect(func(): _open_setup(mode_id))
+		grid.add_child(tile)
+	v.add_child(grid)
+
+	var ver := Label.new()
+	ver.text = "Build %d" % AppInfo.current_build()
+	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ver.add_theme_color_override("font_color", Color(1, 1, 1, 0.35))
+	v.add_child(ver)
+
+
+func _build_setup() -> void:
+	time_opt = _hidden_opt(TIME_CONTROLS.map(func(tc): return tc[0]), 4)
+	color_opt = _hidden_opt(["Play as White", "Play as Black", "Random side"], 2)
+	level_opt = _hidden_opt(["Beginner", "Casual", "Strong"], 1)
+	var sh := _screen_shell("", func(): _show("menu"))
+	setup_root = sh["root"]
+	setup_title = sh["title"]
+	var col: VBoxContainer = sh["col"]
+	col.add_theme_constant_override("separation", 14)
+
+	var lv := VBoxContainer.new()
+	lv.add_theme_constant_override("separation", 8)
+	lv.add_child(_section(tr("Level")))
+	lv.add_child(_chip_row(["Beginner", "Casual", "Strong"], 1, func(i): level_opt.select(i), 3))
+	setup_level_box = lv
+	col.add_child(lv)
+
+	var sd := VBoxContainer.new()
+	sd.add_theme_constant_override("separation", 8)
+	sd.add_child(_section(tr("Side")))
+	sd.add_child(_chip_row(["White", "Random", "Black"], 1, func(i): color_opt.select(0 if i == 0 else (2 if i == 1 else 1)), 3, ["wk", "flip", "bk"]))
+	setup_side_box = sd
+	col.add_child(sd)
+
+	var tm := VBoxContainer.new()
+	tm.add_theme_constant_override("separation", 8)
+	tm.add_child(_section(tr("Time")))
+	var labels: Array = []
+	for tc in TIME_CONTROLS:
+		labels.append("∞" if tc[1] == 0 else str(tc[0]).split("  ")[0])
+	tm.add_child(_chip_row(labels, 4, func(i): time_opt.select(i), 4))
+	col.add_child(tm)
+
+	setup_actions = VBoxContainer.new()
+	setup_actions.add_theme_constant_override("separation", 12)
+	col.add_child(setup_actions)
+
+
+func _open_setup(m: String) -> void:
+	setup_mode = m
+	var titles := {"cpu": "Play vs computer", "local": "Play on this device", "lan": "Play over LAN", "bt": "Play over Bluetooth"}
+	setup_title.text = tr(titles[m])
+	setup_level_box.visible = m == "cpu"
+	setup_side_box.visible = m != "local"
+	for c in setup_actions.get_children():
+		setup_actions.remove_child(c)
+		c.queue_free()
+	match m:
+		"cpu":
+			setup_actions.add_child(_btn("Start game", _start_cpu, true))
+		"local":
+			setup_actions.add_child(_btn("Start game", _start_local, true))
+		"lan":
+			setup_actions.add_child(_btn("Host game", func(): _open_lobby("host_lan"), true))
+			setup_actions.add_child(_btn("Join game", func(): _open_lobby("join_lan")))
+		"bt":
+			setup_actions.add_child(_btn("Host game", func(): _open_lobby("host_bt"), true))
+			setup_actions.add_child(_btn("Join game", func(): _open_lobby("join_bt")))
+	_show("setup")
+
+
+func _build_settings() -> void:
+	var sh := _screen_shell(tr("Settings"), func(): _show("menu"))
+	settings_root = sh["root"]
+	var v: VBoxContainer = sh["col"]
+	sh["title"].text = "Settings"
+	v.add_child(_section(tr("Your name")))
 	name_edit = LineEdit.new()
 	name_edit.placeholder_text = "Your name"
 	name_edit.text = player_name
-	name_edit.custom_minimum_size = Vector2(0, 48)
-	name_edit.text_changed.connect(func(t): player_name = t if t.strip_edges() != "" else "Player")
+	name_edit.max_length = 16
+	name_edit.text_changed.connect(func(t):
+		player_name = t if t.strip_edges() != "" else "Player"
+		_save_settings())
 	v.add_child(name_edit)
 
-	var look := HBoxContainer.new()
-	look.add_theme_constant_override("separation", 10)
-	theme_opt = OptionButton.new()
-	theme_opt.custom_minimum_size = Vector2(0, 48)
-	theme_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var names_t := ["Green board", "Brown board", "Blue board", "Purple board"]
-	for tn in names_t:
-		theme_opt.add_item(tn)
-	theme_opt.select(maxi(BoardView.THEMES.keys().find(board_theme), 0))
-	theme_opt.item_selected.connect(func(i):
-		board_theme = BoardView.THEMES.keys()[i]
-		if board_view != null:
-			board_view.set_theme_name(board_theme)
-		_save_settings())
-	look.add_child(theme_opt)
+	v.add_child(_section(tr("Board")))
+	var keys: Array = BoardView.THEMES.keys()
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 10)
+	var grp := ButtonGroup.new()
+	for k in keys:
+		var b := Button.new()
+		b.theme_type_variation = "Chip"
+		b.toggle_mode = true
+		b.button_group = grp
+		b.button_pressed = k == board_theme
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 72)
+		var img := Image.create(48, 48, false, Image.FORMAT_RGBA8)
+		var lc := Color(BoardView.THEMES[k][0])
+		var dc := Color(BoardView.THEMES[k][1])
+		img.fill_rect(Rect2i(0, 0, 24, 24), lc)
+		img.fill_rect(Rect2i(24, 24, 24, 24), lc)
+		img.fill_rect(Rect2i(24, 0, 24, 24), dc)
+		img.fill_rect(Rect2i(0, 24, 24, 24), dc)
+		b.icon = ImageTexture.create_from_image(img)
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.add_theme_constant_override("icon_max_width", 48)
+		b.add_theme_color_override("icon_normal_color", Color.WHITE)
+		b.add_theme_color_override("icon_pressed_color", Color.WHITE)
+		b.add_theme_color_override("icon_hover_color", Color.WHITE)
+		b.add_theme_color_override("icon_hover_pressed_color", Color.WHITE)
+		var key: String = k
+		b.pressed.connect(func():
+			board_theme = key
+			if board_view != null:
+				board_view.set_theme_name(key)
+			_save_settings())
+		grid.add_child(b)
+	v.add_child(grid)
+
+	var row := PanelContainer.new()
+	var rh := HBoxContainer.new()
+	var rl := Label.new()
+	rl.text = "Sound"
+	rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rh.add_child(rl)
 	sound_chk = CheckButton.new()
-	sound_chk.text = "Sound"
 	sound_chk.button_pressed = sound_on
 	sound_chk.toggled.connect(func(on):
 		sound_on = on
 		_save_settings())
-	look.add_child(sound_chk)
-	v.add_child(look)
+	rh.add_child(sound_chk)
+	row.add_child(rh)
+	v.add_child(row)
 
-	time_opt = OptionButton.new()
-	time_opt.custom_minimum_size = Vector2(0, 48)
-	for tc in TIME_CONTROLS:
-		time_opt.add_item(tc[0])
-	time_opt.select(4)
-	v.add_child(time_opt)
-
-	color_opt = OptionButton.new()
-	color_opt.custom_minimum_size = Vector2(0, 48)
-	color_opt.add_item("Play as White")
-	color_opt.add_item("Play as Black")
-	color_opt.add_item("Random side")
-	color_opt.select(2)
-	v.add_child(color_opt)
-
-	level_opt = OptionButton.new()
-	level_opt.custom_minimum_size = Vector2(0, 48)
-	for lv in ["Beginner", "Casual", "Strong"]:
-		level_opt.add_item(lv)
-	level_opt.select(1)
-	v.add_child(level_opt)
-	v.add_child(_btn("Play online", _open_online, true))
-	v.add_child(_btn("Play vs computer", _start_cpu))
-	v.add_child(_btn("Play on this device", _start_local))
-	v.add_child(_btn("Host LAN game", func(): _open_lobby("host_lan")))
-	v.add_child(_btn("Join LAN game", func(): _open_lobby("join_lan")))
-	v.add_child(_btn("Host Bluetooth game", func(): _open_lobby("host_bt")))
-	v.add_child(_btn("Join Bluetooth game", func(): _open_lobby("join_bt")))
-	v.add_child(_btn("English / العربية", _toggle_language))
-	v.add_child(_btn("Check for updates", _manual_update))
-	var ver := Label.new()
-	ver.text = "Build %d" % AppInfo.current_build()
-	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ver.modulate = Color(1, 1, 1, 0.45)
-	v.add_child(ver)
+	var lang := _btn("English / العربية", _toggle_language)
+	lang.icon = UI.icon("globe")
+	v.add_child(lang)
+	var upd := _btn("Check for updates", _manual_update)
+	upd.icon = UI.icon("refresh")
+	v.add_child(upd)
 
 
 func _manual_update() -> void:
@@ -341,36 +531,36 @@ func _chosen_color() -> int:
 
 
 func _build_lobby() -> void:
-	lobby_root = CenterContainer.new()
-	lobby_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(lobby_root)
-	var pc := PanelContainer.new()
-	pc.add_theme_stylebox_override("panel", _flat(PANEL, 10, 18))
-	pc.custom_minimum_size = Vector2(380, 0)
-	lobby_root.add_child(pc)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
-	pc.add_child(v)
+	var sh := _screen_shell("Play over LAN", _close_lobby)
+	lobby_root = sh["root"]
+	lobby_title = sh["title"]
+	var v: VBoxContainer = sh["col"]
 	lobby_status = Label.new()
 	lobby_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lobby_status.custom_minimum_size = Vector2(340, 0)
-	v.add_child(lobby_status)
+	lobby_status.add_theme_color_override("font_color", UI.MUTED)
+	var sc := UI.card()
+	sc.add_child(lobby_status)
+	v.add_child(sc)
 	lobby_ip = LineEdit.new()
 	lobby_ip.placeholder_text = "Host IP address, e.g. 192.168.1.20"
-	lobby_ip.custom_minimum_size = Vector2(0, 48)
 	v.add_child(lobby_ip)
 	lobby_list = ItemList.new()
-	lobby_list.custom_minimum_size = Vector2(0, 160)
+	lobby_list.custom_minimum_size = Vector2(0, 200)
+	lobby_list.add_theme_stylebox_override("panel", UI.box(UI.SURFACE, 14, 12, 12))
+	lobby_list.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	lobby_list.add_theme_stylebox_override("selected", UI.box(UI.RAISED, 10, 10, 8))
+	lobby_list.add_theme_stylebox_override("selected_focus", UI.box(UI.RAISED, 10, 10, 8))
+	lobby_list.add_theme_font_size_override("font_size", 22)
 	lobby_list.item_activated.connect(_on_lobby_item)
 	v.add_child(lobby_list)
 	lobby_connect = _btn("Connect", _lobby_connect_pressed, true)
 	v.add_child(lobby_connect)
-	v.add_child(_btn("Back", _close_lobby))
 	lobby_root.visible = false
 
 
 func _open_lobby(kind: String) -> void:
 	lobby_kind = kind
+	lobby_title.text = "Play over Bluetooth" if kind.ends_with("bt") else "Play over LAN"
 	Net.player_name = player_name
 	_save_settings()
 	lobby_ip.visible = kind == "join_lan"
@@ -542,34 +732,43 @@ func _try_rematch() -> void:
 
 func _make_card() -> Dictionary:
 	var pc := PanelContainer.new()
-	pc.add_theme_stylebox_override("panel", _flat(Color("#302e2b"), 6, 4))
+	pc.add_theme_stylebox_override("panel", UI.box(Color.TRANSPARENT, 0, 14, 6))
 	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 12)
 	pc.add_child(h)
+	var av := PanelContainer.new()
+	av.add_theme_stylebox_override("panel", UI.box(UI.RAISED, 10, 8, 8))
+	var avi := UI.icon_rect("person", 32, UI.MUTED)
+	av.add_child(avi)
+	h.add_child(av)
 	var nbox := VBoxContainer.new()
 	nbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	nbox.add_theme_constant_override("separation", 0)
 	h.add_child(nbox)
 	var nm := Label.new()
 	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	nm.add_theme_font_size_override("font_size", 24)
+	nm.add_theme_font_size_override("font_size", 22)
 	nm.clip_text = true
 	nbox.add_child(nm)
 	var capbox := HBoxContainer.new()
 	capbox.add_theme_constant_override("separation", -6)
 	capbox.custom_minimum_size = Vector2(0, 22)
+	capbox.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	nbox.add_child(capbox)
 	var capn := Label.new()
 	capn.add_theme_font_size_override("font_size", 16)
-	capn.add_theme_color_override("font_color", Color("#a7a6a2"))
+	capn.add_theme_color_override("font_color", UI.MUTED)
+	capn.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	capbox.add_child(capn)
 	var cp := PanelContainer.new()
-	cp.custom_minimum_size = Vector2(130, 0)
+	cp.custom_minimum_size = Vector2(120, 0)
 	h.add_child(cp)
 	var ck := Label.new()
 	ck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	ck.add_theme_font_size_override("font_size", 30)
+	ck.add_theme_font_size_override("font_size", 28)
 	cp.add_child(ck)
-	return {"panel": pc, "name": nm, "clock": ck, "clock_panel": cp, "cap": capbox, "capn": capn}
+	return {"panel": pc, "name": nm, "clock": ck, "clock_panel": cp, "cap": capbox, "capn": capn, "avatar": avi}
 
 
 func _build_game() -> void:
@@ -595,6 +794,7 @@ func _build_game() -> void:
 	board_col.add_child(board_area)
 	eval_bar = EvalBar.new()
 	eval_bar.size_flags_vertical = Control.SIZE_FILL
+	eval_bar.visible = false
 	board_area.add_child(eval_bar)
 	var ar := AspectRatioContainer.new()
 	ar.ratio = 1.0
@@ -611,15 +811,18 @@ func _build_game() -> void:
 	ar.add_child(board_view)
 	board_col.add_child(cards[1]["panel"])
 
+	side_wrap = MarginContainer.new()
 	side = VBoxContainer.new()
-	side.add_theme_constant_override("separation", 14)
-	game_box.add_child(side)
+	side.add_theme_constant_override("separation", 12)
+	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	side_wrap.add_child(side)
+	game_box.add_child(side_wrap)
 	move_list = RichTextLabel.new()
 	move_list.bbcode_enabled = true
 	move_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	move_list.custom_minimum_size = Vector2(0, 100)
 	move_list.meta_underlined = false
-	move_list.add_theme_stylebox_override("normal", _flat(PANEL, 10, 16))
+	move_list.add_theme_stylebox_override("normal", UI.box(UI.SURFACE, 14, 16, 14))
 	move_list.meta_clicked.connect(func(meta): _goto(int(str(meta))))
 	move_list.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	move_list.text_direction = Control.TEXT_DIRECTION_LTR
@@ -631,7 +834,7 @@ func _build_game() -> void:
 	review_label.fit_content = true
 	review_label.scroll_active = false
 	review_label.visible = false
-	review_label.add_theme_stylebox_override("normal", _flat(PANEL, 6, 10))
+	review_label.add_theme_stylebox_override("normal", UI.box(UI.SURFACE, 14, 16, 14))
 	review_label.add_theme_font_size_override("normal_font_size", 20)
 	review_label.add_theme_font_size_override("bold_font_size", 20)
 	side.add_child(review_label)
@@ -642,38 +845,34 @@ func _build_game() -> void:
 	info_label.custom_minimum_size = Vector2(0, 84)
 	info_label.add_theme_font_size_override("normal_font_size", 24)
 	info_label.add_theme_font_size_override("bold_font_size", 24)
-	info_label.add_theme_stylebox_override("normal", _flat(PANEL, 10, 16))
+	info_label.add_theme_stylebox_override("normal", UI.box(UI.SURFACE, 14, 16, 14))
 	side.add_child(info_label)
 
-	var nav := HBoxContainer.new()
-	nav.add_theme_constant_override("separation", 10)
-	side.add_child(nav)
-	for spec in [["⏮", 0], ["◀", -1], ["▶", 1], ["⏭", 9999]]:
-		var b := _btn(spec[0], Callable())
-		b.custom_minimum_size.y = 56
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 8)
+	side.add_child(bar)
+	var specs := [
+		["menu", "Menu", _on_menu_pressed],
+		["flip", "Flip", func(): board_view.flipped = not board_view.flipped; _refresh_all(false)],
+		["left", "", func(): _goto(view_ply - 1)],
+		["right", "", func(): _goto(view_ply + 1)],
+		["half", "Draw", _on_draw_pressed],
+		["flag", "Resign", _on_resign_pressed],
+	]
+	for spec in specs:
+		var b := Button.new()
+		b.theme_type_variation = "Bar"
+		b.icon = UI.icon(spec[0])
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.custom_minimum_size = Vector2(0, 62)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var step: int = spec[1]
-		b.pressed.connect(func():
-			if step == 0: _goto(0)
-			elif step == 9999: _goto(sans.size())
-			else: _goto(view_ply + step))
-		nav.add_child(b)
-
-	var acts := HBoxContainer.new()
-	acts.add_theme_constant_override("separation", 10)
-	side.add_child(acts)
-	var flip_btn := _btn("Flip", func(): board_view.flipped = not board_view.flipped; _refresh_all(false))
-	var draw_btn := _btn("Draw", _on_draw_pressed)
-	var res_btn := _btn("Resign", _on_resign_pressed)
-	var menu_btn := _btn("Menu", _on_menu_pressed)
-	for b in [flip_btn, draw_btn, res_btn, menu_btn]:
-		b.custom_minimum_size.y = 56
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		acts.add_child(b)
+		b.tooltip_text = spec[1]
+		b.pressed.connect(spec[2])
+		bar.add_child(b)
 
 	# result overlay
 	result_panel = PanelContainer.new()
-	result_panel.add_theme_stylebox_override("panel", _flat(Color("#262522ee"), 12, 20))
+	result_panel.add_theme_stylebox_override("panel", UI.box(Color("#262522f2"), 20, 24, 22))
 	result_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	result_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	result_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -695,7 +894,7 @@ func _build_game() -> void:
 	add_child(result_panel)
 
 	toast_label = Label.new()
-	toast_label.add_theme_stylebox_override("normal", _flat(Color("#000000cc"), 8, 12))
+	toast_label.add_theme_stylebox_override("normal", UI.box(Color("#000000d9"), 12, 18, 12))
 	toast_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	toast_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	toast_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -749,34 +948,37 @@ func _relayout() -> void:
 	else:
 		top = 8.0
 		bottom = 8.0
-	var m := 14.0
-	_set_margins(game_root, m, top, m, bottom)
-	_set_margins(menu_root, 16.0, top + 8.0, 16.0, bottom + 8.0)
 	var portrait := lsz.y > lsz.x * 1.05
+	var m := 0.0 if portrait else 14.0
+	_set_margins(game_root, m, top, m, bottom)
+	for r in screen_roots:
+		_set_margins(r, 16.0, top + 8.0, 16.0, bottom + 8.0)
+	_set_margins(side_wrap, 12.0 if portrait else 0.0, 0.0, 12.0 if portrait else 0.0, 0.0)
 	var want_compact := portrait or lsz.y < 820.0
 	if want_compact != compact:
 		compact = want_compact
 		if not classes.is_empty():
 			_refresh_review()
 	game_box.vertical = portrait
-	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	board_area.size_flags_vertical = Control.SIZE_FILL
 	if portrait:
-		var avail := lsz.x - 2.0 * m - 20.0
+		var avail := lsz.x
 		board_area.custom_minimum_size = Vector2(0, avail)
 		board_col.custom_minimum_size = Vector2.ZERO
 		board_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		board_col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-		side.custom_minimum_size = Vector2.ZERO
-		side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		side_wrap.custom_minimum_size = Vector2.ZERO
+		side_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		side_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	else:
-		var bs := maxf(lsz.y - top - bottom - 2.0 * 78.0 - 12.0, 200.0)
-		board_area.custom_minimum_size = Vector2(bs + 20.0, bs)
-		board_col.custom_minimum_size = Vector2(bs + 20.0, 0)
+		var bs := maxf(lsz.y - top - bottom - 2.0 * 76.0 - 20.0, 200.0)
+		board_area.custom_minimum_size = Vector2(bs, bs)
+		board_col.custom_minimum_size = Vector2(bs, 0)
 		board_col.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		board_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		side.custom_minimum_size = Vector2(360, 0)
-		side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		side_wrap.custom_minimum_size = Vector2(360, 0)
+		side_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		side_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 
 # ================================================================ starting games
@@ -1032,42 +1234,30 @@ const ONLINE_TCS := [[60, 0, "1 + 0"], [120, 1, "2 + 1"], [180, 0, "3 + 0"], [30
 
 
 func _build_online() -> void:
-	online_root = MarginContainer.new()
-	online_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	for side_name in ["left", "right", "top", "bottom"]:
-		online_root.add_theme_constant_override("margin_" + side_name, 16)
-	add_child(online_root)
-	var sc := ScrollContainer.new()
-	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	online_root.add_child(sc)
-	var center := CenterContainer.new()
-	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	sc.add_child(center)
-	var v := VBoxContainer.new()
-	v.custom_minimum_size = Vector2(400, 0)
-	v.add_theme_constant_override("separation", 14)
-	center.add_child(v)
-	var title := Label.new()
-	title.text = "Play online"
-	title.add_theme_font_size_override("font_size", 40)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(title)
+	var sh := _screen_shell("Play online", func():
+		online.close_connection()
+		online_searching = false
+		_show("menu"))
+	online_root = sh["root"]
+	var v: VBoxContainer = sh["col"]
 	online_status = Label.new()
-	online_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	online_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	online_status.add_theme_color_override("font_color", UI.MUTED)
 	v.add_child(online_status)
 	online_rating_lbl = Label.new()
-	online_rating_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	online_rating_lbl.add_theme_font_size_override("font_size", 22)
-	v.add_child(online_rating_lbl)
+	var rc := UI.card()
+	rc.add_child(online_rating_lbl)
+	v.add_child(rc)
+	v.add_child(_section("Time"))
 	online_tc_box = GridContainer.new()
 	online_tc_box.columns = 2
-	online_tc_box.add_theme_constant_override("h_separation", 10)
-	online_tc_box.add_theme_constant_override("v_separation", 10)
+	online_tc_box.add_theme_constant_override("h_separation", 12)
+	online_tc_box.add_theme_constant_override("v_separation", 12)
 	for tc in ONLINE_TCS:
-		var b := _btn(tc[2], func(): _online_queue(tc[0], tc[1]), true)
-		b.custom_minimum_size = Vector2(190, 64)
+		var b := _btn(tc[2], func(): _online_queue(tc[0], tc[1]))
+		b.custom_minimum_size = Vector2(0, 68)
+		b.add_theme_font_size_override("font_size", 26)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		online_tc_box.add_child(b)
 	v.add_child(online_tc_box)
@@ -1075,23 +1265,22 @@ func _build_online() -> void:
 		online.send({"t": "cancel"}))
 	online_cancel.visible = false
 	v.add_child(online_cancel)
-	v.add_child(_btn("Leaderboard", func(): online.send({"t": "leaderboard", "cat": "blitz"})))
+	var lb := _btn("Leaderboard", func(): online.send({"t": "leaderboard", "cat": "blitz"}))
+	lb.icon = UI.icon("trophy")
+	v.add_child(lb)
 	online_lb = RichTextLabel.new()
 	online_lb.bbcode_enabled = true
 	online_lb.fit_content = true
 	online_lb.scroll_active = false
 	online_lb.visible = false
+	online_lb.add_theme_stylebox_override("normal", UI.box(UI.SURFACE, 14, 16, 14))
 	v.add_child(online_lb)
+	v.add_child(_section("Server address"))
 	online_url_edit = LineEdit.new()
 	online_url_edit.placeholder_text = "Server address"
-	online_url_edit.custom_minimum_size = Vector2(0, 44)
 	online_url_edit.text_submitted.connect(func(t): _online_set_url(t))
 	online_url_edit.focus_exited.connect(func(): _online_set_url(online_url_edit.text))
 	v.add_child(online_url_edit)
-	v.add_child(_btn("Back", func():
-		online.close_connection()
-		online_searching = false
-		_show("menu")))
 
 
 func _online_set_url(t: String) -> void:
@@ -1413,7 +1602,9 @@ func _refresh_cards() -> void:
 	for i in 2:
 		var color := -bottom_color if i == 0 else bottom_color
 		var idx := ChessBoard.ci(color)
-		cards[i]["name"].text = ("○ " if color == W else "● ") + str(names[idx])
+		cards[i]["name"].text = str(names[idx])
+		var is_cpu: bool = mode == "cpu" and color != my_color
+		(cards[i]["avatar"] as TextureRect).texture = UI.icon("computer" if is_cpu else "person")
 		cards[i]["color"] = color
 	_update_clocks()
 
@@ -1436,7 +1627,7 @@ func _update_clocks() -> void:
 		var running: bool = game_active and board.turn == color and sans.size() >= 2 and base_s > 0
 		card["clock"].text = _fmt_clock(clock[ChessBoard.ci(color)])
 		var cp: PanelContainer = card["clock_panel"]
-		cp.add_theme_stylebox_override("panel", _flat(Color("#ffffff") if running else Color("#1f1e1b"), 4, 6))
+		cp.add_theme_stylebox_override("panel", UI.box(Color("#ffffff") if running else Color("#262522"), 10, 12, 6))
 		card["clock"].add_theme_color_override("font_color", Color("#262522") if running else Color("#c3c2c1"))
 
 
