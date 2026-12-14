@@ -19,6 +19,13 @@ var board := ChessBoard.new()
 var mode := "local"          # "local", "cpu", "net" or "online"
 var cpu_level := 1
 var board_theme := "wood"
+const COUNTRIES := ["ly","sa","eg","ae","iq","sy","jo","ps","lb","kw","qa","bh","om","ye","sd","tn","dz","ma","tr","us","gb","fr","de","es","it","br","in","pk"]
+const COUNTRY_NAMES := {"ly":"Libya","sa":"Saudi Arabia","eg":"Egypt","ae":"UAE","iq":"Iraq","sy":"Syria","jo":"Jordan","ps":"Palestine","lb":"Lebanon","kw":"Kuwait","qa":"Qatar","bh":"Bahrain","om":"Oman","ye":"Yemen","sd":"Sudan","tn":"Tunisia","dz":"Algeria","ma":"Morocco","tr":"Turkey","us":"United States","gb":"United Kingdom","fr":"France","de":"Germany","es":"Spain","it":"Italy","br":"Brazil","in":"India","pk":"Pakistan"}
+const CPU_RATING := [600, 1100, 1600]
+var avatar_id := 1
+var country := ""
+var local_rating := 800
+var local_games := 0
 var sound_on := true
 var theme_opt: OptionButton
 var sound_chk: CheckButton
@@ -113,6 +120,10 @@ func _ready() -> void:
 		player_name = str(cfg.get_value("main", "name", "Player"))
 		online_token = str(cfg.get_value("main", "online_token", ""))
 		board_theme = str(cfg.get_value("main", "board_theme", "wood"))
+		avatar_id = clampi(int(cfg.get_value("main", "avatar", 1)), 1, 12)
+		country = str(cfg.get_value("main", "country", ""))
+		local_rating = int(cfg.get_value("main", "local_rating", 800))
+		local_games = int(cfg.get_value("main", "local_games", 0))
 		sound_on = bool(cfg.get_value("main", "sound_on", true))
 		OnlineClient.saved_url = str(cfg.get_value("main", "server_url", ""))
 		I18n.set_language(str(cfg.get_value("main", "lang", I18n.default_language())))
@@ -230,6 +241,10 @@ func _save_settings() -> void:
 	cfg.set_value("main", "lang", I18n.language)
 	cfg.set_value("main", "online_token", online_token)
 	cfg.set_value("main", "board_theme", board_theme)
+	cfg.set_value("main", "avatar", avatar_id)
+	cfg.set_value("main", "country", country)
+	cfg.set_value("main", "local_rating", local_rating)
+	cfg.set_value("main", "local_games", local_games)
 	cfg.set_value("main", "sound_on", sound_on)
 	if online != null:
 		cfg.set_value("main", "server_url", online.url)
@@ -450,6 +465,49 @@ func _build_settings() -> void:
 		player_name = t if t.strip_edges() != "" else "Player"
 		_save_settings())
 	v.add_child(name_edit)
+
+	v.add_child(_section(tr("Avatar")))
+	var agrid := GridContainer.new()
+	agrid.columns = 6
+	agrid.add_theme_constant_override("h_separation", 8)
+	agrid.add_theme_constant_override("v_separation", 8)
+	var agrp := ButtonGroup.new()
+	for i in range(1, 13):
+		var ab := Button.new()
+		ab.theme_type_variation = "Chip"
+		ab.toggle_mode = true
+		ab.button_group = agrp
+		ab.button_pressed = i == avatar_id
+		ab.icon = load("res://assets/avatars/a%d.png" % i)
+		ab.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ab.add_theme_constant_override("icon_max_width", 48)
+		ab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ab.custom_minimum_size = Vector2(0, 62)
+		for cn in ["icon_normal_color", "icon_pressed_color", "icon_hover_color", "icon_hover_pressed_color"]:
+			ab.add_theme_color_override(cn, Color.WHITE)
+		var aid := i
+		ab.pressed.connect(func():
+			avatar_id = aid
+			_refresh_cards()
+			_save_settings())
+		agrid.add_child(ab)
+	v.add_child(agrid)
+
+	v.add_child(_section(tr("Country")))
+	var copt := OptionButton.new()
+	copt.add_item(tr("None"), 0)
+	var csel := 0
+	for ci in COUNTRIES.size():
+		var cc: String = COUNTRIES[ci]
+		copt.add_icon_item(load("res://assets/flags/%s.png" % cc), tr(COUNTRY_NAMES[cc]), ci + 1)
+		if cc == country:
+			csel = ci + 1
+	copt.select(csel)
+	copt.item_selected.connect(func(idx):
+		country = "" if idx == 0 else COUNTRIES[idx - 1]
+		_refresh_cards()
+		_save_settings())
+	v.add_child(copt)
 
 	v.add_child(_section(tr("Board")))
 	var keys: Array = BoardView.THEMES.keys()
@@ -749,11 +807,23 @@ func _make_card() -> Dictionary:
 	nbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	nbox.add_theme_constant_override("separation", 0)
 	h.add_child(nbox)
+	var nrow := HBoxContainer.new()
+	nrow.add_theme_constant_override("separation", 8)
+	nbox.add_child(nrow)
 	var nm := Label.new()
-	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	nm.add_theme_font_size_override("font_size", 20)
-	nm.clip_text = true
-	nbox.add_child(nm)
+	nrow.add_child(nm)
+	var rt := Label.new()
+	rt.add_theme_font_size_override("font_size", 16)
+	rt.add_theme_color_override("font_color", UI.MUTED)
+	nrow.add_child(rt)
+	var flag := TextureRect.new()
+	flag.custom_minimum_size = Vector2(24, 16)
+	flag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	flag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	flag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	flag.visible = false
+	nrow.add_child(flag)
 	var capbox := HBoxContainer.new()
 	capbox.add_theme_constant_override("separation", -6)
 	capbox.custom_minimum_size = Vector2(0, 22)
@@ -771,7 +841,7 @@ func _make_card() -> Dictionary:
 	ck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	ck.add_theme_font_size_override("font_size", 26)
 	cp.add_child(ck)
-	return {"panel": pc, "name": nm, "clock": ck, "clock_panel": cp, "cap": capbox, "capn": capn, "avatar": avi}
+	return {"panel": pc, "name": nm, "clock": ck, "clock_panel": cp, "cap": capbox, "capn": capn, "avatar": avi, "rating": rt, "flag": flag, "avpanel": av}
 
 
 func _build_game() -> void:
@@ -987,8 +1057,8 @@ func _relayout() -> void:
 			_refresh_review()
 	game_box.vertical = portrait
 	move_strip.visible = portrait
-	move_list.visible = not portrait
-	side_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL if portrait else Control.SIZE_FILL
+	move_list.visible = true
+	side_spacer.size_flags_vertical = Control.SIZE_FILL
 	board_area.size_flags_vertical = Control.SIZE_FILL
 	if portrait:
 		var avail := lsz.x
@@ -1172,7 +1242,28 @@ func _finish(code: String, headline: String) -> void:
 	board_view.clear_selection()
 	board_view.interactive = false
 	_sfx("end")
+	_update_local_rating(code)
 	_refresh_all(false)
+
+
+func _update_local_rating(code: String) -> void:
+	if mode != "cpu" or sans.size() < 2:
+		return
+	var score := 0.5
+	if code == "1-0":
+		score = 1.0 if my_color == W else 0.0
+	elif code == "0-1":
+		score = 1.0 if my_color == B else 0.0
+	elif code != "1/2-1/2":
+		return
+	var opp: int = CPU_RATING[cpu_level]
+	var exp := 1.0 / (1.0 + pow(10.0, float(opp - local_rating) / 400.0))
+	var k := 40.0 if local_games < 10 else 24.0
+	var delta := int(round(k * (score - exp)))
+	local_rating = maxi(100, local_rating + delta)
+	local_games += 1
+	_save_settings()
+	result_label.text += "\n%s: %d (%s%d)" % [tr("Your rating"), local_rating, "+" if delta >= 0 else "", delta]
 
 
 func _timeout(loser: int) -> void:
@@ -1633,7 +1724,27 @@ func _refresh_cards() -> void:
 		var idx := ChessBoard.ci(color)
 		cards[i]["name"].text = str(names[idx])
 		var is_cpu: bool = mode == "cpu" and color != my_color
-		(cards[i]["avatar"] as TextureRect).texture = UI.icon("computer" if is_cpu else "person")
+		var mine: bool = mode != "local" and color == my_color
+		var avt: TextureRect = cards[i]["avatar"]
+		var avp: PanelContainer = cards[i]["avpanel"]
+		if mine:
+			avt.texture = load("res://assets/avatars/a%d.png" % avatar_id)
+			avt.modulate = Color.WHITE
+			avt.custom_minimum_size = Vector2(40, 40)
+			avp.add_theme_stylebox_override("panel", UI.box(Color.TRANSPARENT, 20, 0, 0))
+		else:
+			avt.texture = UI.icon("computer" if is_cpu else "person")
+			avt.modulate = UI.MUTED
+			avt.custom_minimum_size = Vector2(26, 26)
+			avp.add_theme_stylebox_override("panel", UI.box(UI.RAISED, 10, 8, 8))
+		var fl: TextureRect = cards[i]["flag"]
+		fl.visible = mine and country != ""
+		if fl.visible:
+			fl.texture = load("res://assets/flags/%s.png" % country)
+		var rl: Label = cards[i]["rating"]
+		rl.text = ""
+		if mode == "cpu":
+			rl.text = "(%d)" % (local_rating if mine else CPU_RATING[cpu_level])
 		cards[i]["color"] = color
 	_update_clocks()
 
