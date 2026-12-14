@@ -102,5 +102,15 @@ assert(!r1.has("game") && !r2.has("game"), "rating gap keeps them apart");
 r1.send({ t: "cancel" }); r2.send({ t: "cancel" });
 r1.take("queued"); assert(r1.has("unqueued"));
 console.log("ok: matchmaking range");
+{
+  const pa = fake(hub), pb = fake(hub); pa.send({ t: "hello", name: "pfa" }); pb.send({ t: "hello", name: "pfb" });
+  pa.send({ t: "profile", avatar: 7, country: "ly" }); pb.send({ t: "profile", avatar: 99, country: "zzz" });
+  pa.send({ t: "queue", base: 600, inc: 0 }); pb.send({ t: "queue", base: 600, inc: 0 });
+  const g = pa.take("game") as any;
+  assert(g.wav === 7 || g.bav === 7, "avatar in snapshot");
+  assert(g.wcc === "ly" || g.bcc === "ly", "country in snapshot");
+  assert(g.wav === 12 || g.bav === 12, "avatar clamped");
+  console.log("ok: profile avatar/country");
+}
 hub.stats();
 process.exit(0);

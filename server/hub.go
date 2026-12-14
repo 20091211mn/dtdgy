@@ -118,6 +118,7 @@ func (g *Game) snapshot(color int8) map[string]any {
 		"t": "game", "id": g.id, "color": color, "base": g.base, "inc": g.inc, "cat": g.cat,
 		"white": g.white.Name, "black": g.black.Name,
 		"wr": int(g.white.rating(g.cat).R + 0.5), "br": int(g.black.rating(g.cat).R + 0.5),
+		"wav": g.white.Avatar, "bav": g.black.Avatar, "wcc": g.white.Country, "bcc": g.black.Country,
 		"wprov": g.white.rating(g.cat).Provisional(), "bprov": g.black.rating(g.cat).Provisional(),
 		"moves": g.moves, "wms": g.clock[0], "bms": g.clock[1], "turn": g.pos.Turn,
 	}
@@ -460,6 +461,8 @@ type inMsg struct {
 	UCI   string `json:"uci"`
 	Cat   string `json:"cat"`
 	Kind  string `json:"kind"`
+	Avatar  int    `json:"avatar"`
+	Country string `json:"country"`
 }
 
 func (c *Client) profile() map[string]any {
@@ -506,6 +509,22 @@ func (h *Hub) handle(c *Client, raw []byte) {
 		h.resign(c)
 	case "draw":
 		h.draw(c, m.Kind)
+	case "profile":
+		av := m.Avatar
+		if av < 1 {
+			av = 1
+		}
+		if av > 12 {
+			av = 12
+		}
+		cc := m.Country
+		if len(cc) != 2 {
+			cc = ""
+		}
+		h.store.mu.Lock()
+		c.acc.Avatar, c.acc.Country = av, strings.ToLower(cc)
+		h.store.dirty = true
+		h.store.mu.Unlock()
 	case "rename":
 		ok := h.store.Rename(c.acc, m.Name)
 		if ok {

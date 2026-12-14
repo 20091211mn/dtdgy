@@ -27,6 +27,8 @@ type GameRec struct {
 type Account struct {
 	Token   string             `json:"token"`
 	Name    string             `json:"name"`
+	Avatar  int                `json:"avatar,omitempty"`
+	Country string             `json:"country,omitempty"`
 	Created int64              `json:"created"`
 	Ratings map[string]*Rating `json:"ratings"`
 	Recent  []GameRec          `json:"recent"`

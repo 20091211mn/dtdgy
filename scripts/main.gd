@@ -26,6 +26,7 @@ var avatar_id := 1
 var country := ""
 var local_rating := 800
 var local_games := 0
+var opp_prof := {}
 var sound_on := true
 var theme_opt: OptionButton
 var sound_chk: CheckButton
@@ -1423,6 +1424,8 @@ func _open_online() -> void:
 
 func _online_connect() -> void:
 	online.wanted_name = player_name
+	online.wanted_avatar = avatar_id
+	online.wanted_country = country
 	online.token = online_token
 	online.auto_reconnect = true
 	online_status.text = tr("Connecting...")
@@ -1467,6 +1470,7 @@ func _online_sync(d: Dictionary) -> void:
 	if not cur:
 		online_game_id = str(d["id"])
 		var color: int = int(d["color"])
+		opp_prof = {"wav": int(d.get("wav", 0)), "bav": int(d.get("bav", 0)), "wcc": str(d.get("wcc", "")), "bcc": str(d.get("bcc", ""))}
 		names = [_online_name(d["white"], int(d["wr"]), d["wprov"]), _online_name(d["black"], int(d["br"]), d["bprov"])]
 		_start_game("online", W if color > 0 else B, int(d["base"]), int(d["inc"]))
 	for u in moves.slice(sans.size()):
@@ -1737,10 +1741,20 @@ func _refresh_cards() -> void:
 			avt.modulate = UI.MUTED
 			avt.custom_minimum_size = Vector2(26, 26)
 			avp.add_theme_stylebox_override("panel", UI.box(UI.RAISED, 10, 8, 8))
+		var cc := country if mine else ""
+		if mode == "online":
+			var pk := "w" if color == W else "b"
+			var oav := int(opp_prof.get(pk + "av", 0))
+			cc = str(opp_prof.get(pk + "cc", "")) if not mine else country
+			if not mine and oav >= 1:
+				avt.texture = load("res://assets/avatars/a%d.png" % oav)
+				avt.modulate = Color.WHITE
+				avt.custom_minimum_size = Vector2(40, 40)
+				avp.add_theme_stylebox_override("panel", UI.box(Color.TRANSPARENT, 20, 0, 0))
 		var fl: TextureRect = cards[i]["flag"]
-		fl.visible = mine and country != ""
+		fl.visible = cc != "" and ResourceLoader.exists("res://assets/flags/%s.png" % cc)
 		if fl.visible:
-			fl.texture = load("res://assets/flags/%s.png" % country)
+			fl.texture = load("res://assets/flags/%s.png" % cc)
 		var rl: Label = cards[i]["rating"]
 		rl.text = ""
 		if mode == "cpu":

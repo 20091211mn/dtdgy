@@ -16,6 +16,8 @@ export interface GameRec {
 export interface Account {
   token: string;
   name: string;
+  avatar?: number;
+  country?: string;
   created: number;
   ratings: Record<string, Rating>;
   recent: GameRec[];
@@ -182,6 +184,11 @@ export class Hub {
         break;
       case "draw":
         this.draw(c, String(m.kind));
+        break;
+      case "profile":
+        a.avatar = Math.min(12, Math.max(1, Math.floor(Number(m.avatar) || 1)));
+        a.country = /^[a-z]{2}$/.test(String(m.country ?? "")) ? String(m.country) : "";
+        this.store.save(a);
         break;
       case "rename":
         if (this.rename(a, String(m.name ?? ""))) this.send(c, this.profile(a));
@@ -355,6 +362,7 @@ export class Hub {
     return {
       t: "game", id: g.id, color, base: g.base, inc: g.inc, cat: g.cat, white: g.white.name, black: g.black.name,
       wr: Math.round(rw.r), br: Math.round(rb.r), wprov: provisional(rw), bprov: provisional(rb),
+      wav: g.white.avatar ?? 0, bav: g.black.avatar ?? 0, wcc: g.white.country ?? "", bcc: g.black.country ?? "",
       moves: g.moves, wms: g.clock[0], bms: g.clock[1], turn: g.pos.turn,
     };
   }

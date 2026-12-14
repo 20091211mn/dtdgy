@@ -13,6 +13,8 @@ static var saved_url := ""
 var url := DEFAULT_URL
 var token := ""
 var wanted_name := "Player"
+var wanted_avatar := 1
+var wanted_country := ""
 var auto_reconnect := false
 var _ws: WebSocketPeer
 var _state := WebSocketPeer.STATE_CLOSED
@@ -70,6 +72,7 @@ func _process(delta: float) -> void:
 		if _state != WebSocketPeer.STATE_OPEN:
 			_state = st
 			send({"t": "hello", "token": token, "name": wanted_name})
+			send({"t": "profile", "avatar": wanted_avatar, "country": wanted_country})
 			opened.emit()
 		while _ws.get_available_packet_count() > 0:
 			var txt := _ws.get_packet().get_string_from_utf8()
