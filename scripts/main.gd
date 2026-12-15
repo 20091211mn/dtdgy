@@ -27,6 +27,7 @@ var country := ""
 var local_rating := 800
 var local_games := 0
 var opp_prof := {}
+var bt_perm_asked := false
 var sound_on := true
 var theme_opt: OptionButton
 var sound_chk: CheckButton
@@ -629,8 +630,15 @@ func _open_lobby(kind: String) -> void:
 	lobby_list.visible = kind.begins_with("join")
 	lobby_connect.visible = kind == "join_lan"
 	lobby_list.clear()
-	if kind.ends_with("bt") and OS.get_name() == "Android":
-		OS.request_permissions()
+	if kind.ends_with("bt") and OS.get_name() == "Android" and not bt_perm_asked:
+		var granted := OS.get_granted_permissions()
+		if not ("android.permission.BLUETOOTH_CONNECT" in granted):
+			bt_perm_asked = true
+			lobby_status.text = tr("Allow the Bluetooth permission, then the game continues.")
+			_show("lobby")
+			get_tree().on_request_permissions_result.connect(func(_p, _g): _open_lobby(kind), CONNECT_ONE_SHOT)
+			OS.request_permissions()
+			return
 	match kind:
 		"host_lan":
 			var tc := _selected_time()

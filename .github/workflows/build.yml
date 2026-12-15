@@ -151,6 +151,30 @@ jobs:
           godot --headless --import || true
           godot --headless --import || true
 
+      - name: Add Bluetooth plugin (Android gradle build)
+        if: matrix.preset == 'Android'
+        run: |
+          set -e
+          TPL=~/.local/share/godot/export_templates/${GODOT_VERSION}.${GODOT_CHANNEL}
+          mkdir -p android/build
+          unzip -q "$TPL/android_source.zip" -d android/build
+          echo "${GODOT_VERSION}.${GODOT_CHANNEL}" > android/.build_version
+          touch android/build/.gdignore
+          mkdir -p android/build/src/main/java/org/dtdgy/chess
+          cp android/ChessBluetooth/src/main/java/org/dtdgy/chess/ChessBluetoothPlugin.kt android/build/src/main/java/org/dtdgy/chess/
+          python3 - <<'PY'
+          p = "android/build/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          meta = '<meta-data android:name="org.godotengine.plugin.v2.ChessBluetooth" android:value="org.dtdgy.chess.ChessBluetoothPlugin" />\n\n        <activity'
+          assert "<activity\n" in s
+          s = s.replace("<activity\n", meta + "\n", 1)
+          open(p, "w").write(s)
+          PY
+          grep -n "ChessBluetooth" android/build/src/main/AndroidManifest.xml
+          # only the first (Android) preset uses the gradle build
+          sed -i '0,/gradle_build\/use_gradle_build=false/s//gradle_build\/use_gradle_build=true/' export_presets.cfg
+          grep -n "use_gradle_build" export_presets.cfg
+
       - name: Export ${{ matrix.preset }}
         run: |
           set -e
@@ -160,6 +184,13 @@ jobs:
             Windows)  godot --headless --export-release "Windows" build/windows/Chess.exe ;;
           esac
           ls -la build/*
+
+      - name: Verify Bluetooth plugin is in the APK
+        if: matrix.preset == 'Android'
+        run: |
+          set -e
+          for d in $(unzip -Z1 build/android/chess.apk | grep -E '^classes[0-9]*\.dex$'); do unzip -p build/android/chess.apk "$d"; done | strings | grep -q "org/dtdgy/chess/ChessBluetoothPlugin" || { echo "::error::Bluetooth plugin missing from APK"; exit 1; }
+          echo "Bluetooth plugin found in APK"
 
       - name: Export update pack
         run: |

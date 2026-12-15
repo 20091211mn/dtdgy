@@ -43,8 +43,12 @@ class ChessBluetoothPlugin(godot: Godot) : GodotPlugin(godot) {
     fun is_supported(): Boolean = adapter != null && adapter.isEnabled
 
     @UsedByGodot
-    fun list_paired(): Array<String> =
-        adapter?.bondedDevices?.map { "${it.name}|${it.address}" }?.toTypedArray() ?: emptyArray()
+    fun list_paired(): Array<String> = try {
+        adapter?.bondedDevices?.map { "${it.name ?: it.address}|${it.address}" }?.toTypedArray() ?: emptyArray()
+    } catch (e: SecurityException) {
+        emitSignal("bt_error", "permission")
+        emptyArray()
+    }
 
     @UsedByGodot
     fun start_host() {

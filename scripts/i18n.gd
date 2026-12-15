@@ -74,6 +74,7 @@ const AR := {
 	"Options": "خيارات",
 	"Forward": "التالي",
 	"Flip": "قلب",
+	"Allow the Bluetooth permission, then the game continues.": "اسمح بإذن البلوتوث ثم تكمل اللعبة.",
 	"Avatar": "الصورة الرمزية",
 	"Country": "الدولة",
 	"None": "بدون",
