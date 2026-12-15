@@ -621,6 +621,32 @@ func _build_lobby() -> void:
 	lobby_root.visible = false
 
 
+## True when the Bluetooth plugin is loaded and Bluetooth is on. Otherwise shows why
+## (and asks Android to switch Bluetooth on, then retries automatically).
+func _bt_ready(kind: String) -> bool:
+	if not Net.bluetooth_plugin_loaded():
+		lobby_status.text = tr("Bluetooth plugin is not in this build. Install the latest APK (Android only).")
+		_show("lobby")
+		return false
+	if Net.bluetooth_available():
+		return true
+	lobby_status.text = tr("Turn on Bluetooth to continue.")
+	_show("lobby")
+	Net.bluetooth_request_enable()
+	_wait_bt_on(kind, 0)
+	return false
+
+
+func _wait_bt_on(kind: String, n: int) -> void:
+	await get_tree().create_timer(1.0).timeout
+	if lobby_kind != kind or not lobby_root.visible:
+		return
+	if Net.bluetooth_available():
+		_open_lobby(kind)
+	elif n < 40:
+		_wait_bt_on(kind, n + 1)
+
+
 func _open_lobby(kind: String) -> void:
 	lobby_kind = kind
 	lobby_title.text = "Play over Bluetooth" if kind.ends_with("bt") else "Play over LAN"
@@ -656,13 +682,15 @@ func _open_lobby(kind: String) -> void:
 		"host_bt":
 			var tc2 := _selected_time()
 			host_params = {"color": _chosen_color(), "base": tc2[1], "inc": tc2[2]}
+			if not _bt_ready(kind):
+				return
 			if Net.host_bluetooth() != OK:
-				lobby_status.text = tr("Bluetooth needs an Android build with the ChessBluetooth plugin (see README).")
+				lobby_status.text = tr("Bluetooth could not start.")
 			else:
 				lobby_status.text = tr("Waiting for an opponent over Bluetooth... Pair the devices first in system settings.")
 		"join_bt":
-			if not Net.bluetooth_available():
-				lobby_status.text = tr("Bluetooth needs an Android build with the ChessBluetooth plugin (see README).")
+			if not _bt_ready(kind):
+				return
 			else:
 				lobby_status.text = tr("Tap the paired device that is hosting.")
 				for dev in Net.bluetooth_paired_devices():

@@ -43,6 +43,16 @@ class ChessBluetoothPlugin(godot: Godot) : GodotPlugin(godot) {
     fun is_supported(): Boolean = adapter != null && adapter.isEnabled
 
     @UsedByGodot
+    fun request_enable() {
+        try {
+            val i = android.content.Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
+            activity?.startActivity(i)
+        } catch (e: Exception) {
+            emitSignal("bt_error", e.message ?: "enable failed")
+        }
+    }
+
+    @UsedByGodot
     fun list_paired(): Array<String> = try {
         adapter?.bondedDevices?.map { "${it.name ?: it.address}|${it.address}" }?.toTypedArray() ?: emptyArray()
     } catch (e: SecurityException) {

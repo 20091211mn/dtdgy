@@ -150,6 +150,15 @@ func bluetooth_available() -> bool:
 	return _bt != null and bool(_bt.call("is_supported"))
 
 
+func bluetooth_plugin_loaded() -> bool:
+	return _bt != null
+
+
+func bluetooth_request_enable() -> void:
+	if _bt != null:
+		_bt.call("request_enable")
+
+
 ## Array of "Name|AA:BB:CC:DD:EE:FF" strings of already paired devices.
 func bluetooth_paired_devices() -> Array:
 	if _bt == null:
