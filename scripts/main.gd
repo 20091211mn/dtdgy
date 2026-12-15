@@ -29,6 +29,9 @@ var local_games := 0
 var opp_prof := {}
 var bt_perm_asked := false
 var sound_on := true
+var haptics_on := true
+var piece_set := ""
+const PIECE_SETS := [["", "Classic"], ["merida", "Merida"], ["chessnut", "Chessnut"], ["celtic", "Celtic"], ["spatial", "Spatial"]]
 var theme_opt: OptionButton
 var sound_chk: CheckButton
 var online: OnlineClient
@@ -36,7 +39,7 @@ var online_root: Control
 var online_status: Label
 var online_url_edit: LineEdit
 var online_rating_lbl: Label
-var online_tc_box: GridContainer
+var online_tc_box: VBoxContainer
 var online_cancel: Button
 var online_lb: RichTextLabel
 var online_game_id := ""
@@ -127,7 +130,8 @@ func _ready() -> void:
 		local_rating = int(cfg.get_value("main", "local_rating", 800))
 		local_games = int(cfg.get_value("main", "local_games", 0))
 		sound_on = bool(cfg.get_value("main", "sound_on", true))
-		OnlineClient.saved_url = str(cfg.get_value("main", "server_url", ""))
+		haptics_on = bool(cfg.get_value("main", "haptics", true))
+		piece_set = str(cfg.get_value("main", "piece_set", ""))
 		I18n.set_language(str(cfg.get_value("main", "lang", I18n.default_language())))
 	else:
 		I18n.set_language(I18n.default_language())
@@ -249,7 +253,8 @@ func _save_settings() -> void:
 	cfg.set_value("main", "local_games", local_games)
 	cfg.set_value("main", "sound_on", sound_on)
 	if online != null:
-		cfg.set_value("main", "server_url", online.url)
+		cfg.set_value("main", "haptics", haptics_on)
+	cfg.set_value("main", "piece_set", piece_set)
 	cfg.save(SETTINGS)
 
 
@@ -514,7 +519,7 @@ func _build_settings() -> void:
 	v.add_child(_section(tr("Board")))
 	var keys: Array = BoardView.THEMES.keys()
 	var grid := GridContainer.new()
-	grid.columns = 4
+	grid.columns = 5
 	grid.add_theme_constant_override("h_separation", 10)
 	var grp := ButtonGroup.new()
 	for k in keys:
@@ -547,6 +552,49 @@ func _build_settings() -> void:
 			_save_settings())
 		grid.add_child(b)
 	v.add_child(grid)
+
+	v.add_child(_section(tr("Pieces")))
+	var pgrid := GridContainer.new()
+	pgrid.columns = 5
+	pgrid.add_theme_constant_override("h_separation", 8)
+	var pgrp := ButtonGroup.new()
+	for ps in PIECE_SETS:
+		var pb := Button.new()
+		pb.theme_type_variation = "Chip"
+		pb.toggle_mode = true
+		pb.button_group = pgrp
+		pb.button_pressed = ps[0] == piece_set
+		pb.icon = load(BoardView.piece_path(ps[0], "wn"))
+		pb.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		pb.add_theme_constant_override("icon_max_width", 52)
+		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pb.custom_minimum_size = Vector2(0, 68)
+		for cn in ["icon_normal_color", "icon_pressed_color", "icon_hover_color", "icon_hover_pressed_color"]:
+			pb.add_theme_color_override(cn, Color.WHITE)
+		var pname: String = ps[0]
+		pb.pressed.connect(func():
+			piece_set = pname
+			if board_view != null:
+				board_view.set_piece_set(pname)
+			_refresh_cards()
+			_save_settings())
+		pgrid.add_child(pb)
+	v.add_child(pgrid)
+
+	var hrow := PanelContainer.new()
+	var hh := HBoxContainer.new()
+	var hl := Label.new()
+	hl.text = "Vibration"
+	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hh.add_child(hl)
+	var hchk := CheckButton.new()
+	hchk.button_pressed = haptics_on
+	hchk.toggled.connect(func(on):
+		haptics_on = on
+		_save_settings())
+	hh.add_child(hchk)
+	hrow.add_child(hh)
+	v.add_child(hrow)
 
 	var row := PanelContainer.new()
 	var rh := HBoxContainer.new()
@@ -926,6 +974,7 @@ func _build_game() -> void:
 	board_area.add_child(ar)
 	board_view = BoardView.new()
 	board_view.set_theme_name(board_theme)
+	board_view.piece_set = piece_set
 	board_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	board_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	board_view.can_pick = _can_pick
@@ -1387,7 +1436,12 @@ func _leave() -> void:
 
 # ================================================================ online play
 
-const ONLINE_TCS := [[60, 0, "1 + 0"], [120, 1, "2 + 1"], [180, 0, "3 + 0"], [300, 0, "5 + 0"], [600, 0, "10 + 0"], [900, 10, "15 + 10"]]
+const ONLINE_CATS := [
+	["bullet", "Bullet", [[60, 0, "1 + 0"], [60, 1, "1 + 1"], [120, 1, "2 + 1"]]],
+	["blitz", "Blitz", [[180, 0, "3 + 0"], [180, 2, "3 + 2"], [300, 0, "5 + 0"]]],
+	["rapid", "Rapid", [[600, 0, "10 + 0"], [900, 10, "15 + 10"], [1800, 0, "30 + 0"]]],
+]
+var online_cat_lbls := {}
 
 
 func _build_online() -> void:
@@ -1401,30 +1455,54 @@ func _build_online() -> void:
 	online_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	online_status.add_theme_color_override("font_color", UI.MUTED)
 	v.add_child(online_status)
-	online_rating_lbl = Label.new()
-	online_rating_lbl.add_theme_font_size_override("font_size", 22)
-	var rc := UI.card()
-	rc.add_child(online_rating_lbl)
-	v.add_child(rc)
-	v.add_child(_section("Time"))
-	online_tc_box = GridContainer.new()
-	online_tc_box.columns = 2
-	online_tc_box.add_theme_constant_override("h_separation", 12)
-	online_tc_box.add_theme_constant_override("v_separation", 12)
-	for tc in ONLINE_TCS:
-		var b := _btn(tc[2], func(): _online_queue(tc[0], tc[1]))
-		b.custom_minimum_size = Vector2(0, 68)
-		b.add_theme_font_size_override("font_size", 26)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		online_tc_box.add_child(b)
+	online_rating_lbl = Label.new()  # kept for compatibility, not shown
+	online_tc_box = VBoxContainer.new()
+	online_tc_box.add_theme_constant_override("separation", 10)
+	for cat in ONLINE_CATS:
+		var head := HBoxContainer.new()
+		head.add_theme_constant_override("separation", 10)
+		var ic := TextureRect.new()
+		ic.texture = UI.icon(cat[0])
+		ic.custom_minimum_size = Vector2(30, 30)
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		head.add_child(ic)
+		var hn := Label.new()
+		hn.text = cat[1]
+		hn.add_theme_font_size_override("font_size", 22)
+		hn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(hn)
+		var hr := Label.new()
+		hr.add_theme_font_size_override("font_size", 20)
+		hr.add_theme_color_override("font_color", UI.GREEN)
+		hr.layout_direction = Control.LAYOUT_DIRECTION_LTR
+		head.add_child(hr)
+		online_cat_lbls[cat[0]] = hr
+		online_tc_box.add_child(head)
+		var g := GridContainer.new()
+		g.columns = 3
+		g.add_theme_constant_override("h_separation", 10)
+		for tc in cat[2]:
+			var b := _btn(tc[2], func(): _online_queue(tc[0], tc[1]))
+			b.custom_minimum_size = Vector2(0, 64)
+			b.add_theme_font_size_override("font_size", 22)
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			g.add_child(b)
+		online_tc_box.add_child(g)
 	v.add_child(online_tc_box)
 	online_cancel = _btn("Cancel search", func():
 		online.send({"t": "cancel"}))
 	online_cancel.visible = false
 	v.add_child(online_cancel)
-	var lb := _btn("Leaderboard", func(): online.send({"t": "leaderboard", "cat": "blitz"}))
-	lb.icon = UI.icon("trophy")
-	v.add_child(lb)
+	v.add_child(_section(tr("Leaderboard")))
+	var lbrow := HBoxContainer.new()
+	lbrow.add_theme_constant_override("separation", 8)
+	for cat in ONLINE_CATS:
+		var lb := _btn(cat[1], func(): _lb_cat = cat[0]; online.send({"t": "leaderboard", "cat": cat[0]}))
+		lb.icon = UI.icon(cat[0])
+		lb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbrow.add_child(lb)
+	v.add_child(lbrow)
 	online_lb = RichTextLabel.new()
 	online_lb.bbcode_enabled = true
 	online_lb.fit_content = true
@@ -1432,12 +1510,9 @@ func _build_online() -> void:
 	online_lb.visible = false
 	online_lb.add_theme_stylebox_override("normal", UI.box(UI.SURFACE, 14, 16, 14))
 	v.add_child(online_lb)
-	v.add_child(_section("Server address"))
-	online_url_edit = LineEdit.new()
-	online_url_edit.placeholder_text = "Server address"
-	online_url_edit.text_submitted.connect(func(t): _online_set_url(t))
-	online_url_edit.focus_exited.connect(func(): _online_set_url(online_url_edit.text))
-	v.add_child(online_url_edit)
+
+
+var _lb_cat := "blitz"
 
 
 func _online_set_url(t: String) -> void:
@@ -1451,7 +1526,6 @@ func _online_set_url(t: String) -> void:
 
 
 func _open_online() -> void:
-	online_url_edit.text = online.url
 	online_lb.visible = false
 	_show("online")
 	_online_connect()
@@ -1478,12 +1552,15 @@ func _online_queue(base: int, inc: int) -> void:
 
 
 func _online_refresh_ratings() -> void:
-	var parts: Array = []
 	for cat in ["bullet", "blitz", "rapid"]:
+		var lbl: Label = online_cat_lbls.get(cat)
+		if lbl == null:
+			continue
 		if online_ratings.has(cat):
 			var r: Dictionary = online_ratings[cat]
-			parts.append("%s %d%s" % [tr(String(cat).capitalize()), int(r["r"]), "?" if r.get("prov", false) else ""])
-	online_rating_lbl.text = "   ".join(parts)
+			lbl.text = "%d%s" % [int(r["r"]), "?" if r.get("prov", false) else ""]
+		else:
+			lbl.text = ""
 
 
 func _on_online_closed() -> void:
@@ -1572,7 +1649,7 @@ func _on_online_message(d: Dictionary) -> void:
 		"opp_back":
 			_toast(tr("Opponent connected."))
 		"leaderboard":
-			var t := "[center][b]%s[/b][/center]\n" % tr("Blitz")
+			var t := "[center][b]%s[/b][/center]\n" % tr(String(_lb_cat).capitalize())
 			var i := 1
 			for row in d["rows"]:
 				t += "%d. %s  [b]%d[/b]\n" % [i, row["name"], int(row["r"])]
@@ -1858,7 +1935,7 @@ func _update_captured() -> void:
 		# pieces this colour has captured = pieces the opponent lost
 		var prefix := "b" if color == W else "w"
 		for pc in lost[opp]:
-			var path := "res://assets/pieces/%s%s.png" % [prefix, pc]
+			var path := BoardView.piece_path(piece_set, prefix + pc)
 			if ResourceLoader.exists(path):
 				var tr_ := TextureRect.new()
 				tr_.texture = load(path)
@@ -1989,6 +2066,8 @@ func _build_sounds() -> void:
 
 
 func _sfx(sfx_name: String) -> void:
+	if haptics_on and OS.has_feature("mobile") and sfx_name != "":
+		Input.vibrate_handheld(14 if sfx_name == "move" else 30)
 	if not sound_on or not sounds.has(sfx_name):
 		return
 	for p in players:

@@ -83,6 +83,25 @@ func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 
 
+var piece_set := ""
+
+
+## "" = default (cburnett); otherwise a folder under res://assets/pieces/
+static func piece_path(set_name: String, key: String) -> String:
+	var base := "res://assets/pieces/" + (set_name + "/" if set_name != "" else "")
+	return base + key + ".png"
+
+
+func set_piece_set(n: String) -> void:
+	piece_set = n
+	for c in ["w", "b"]:
+		for t in ["p", "n", "b", "r", "q", "k"]:
+			var path := piece_path(n, c + t)
+			if ResourceLoader.exists(path):
+				_textures[c + t] = load(path)
+	queue_redraw()
+
+
 func _ready() -> void:
 	var sf := SystemFont.new()
 	sf.font_names = PackedStringArray([
@@ -90,13 +109,7 @@ func _ready() -> void:
 		"DejaVu Sans", "FreeSerif", "Arial Unicode MS"])
 	sf.allow_system_fallback = true
 	_font = sf
-	for c in ["w", "b"]:
-		for t in ["p", "n", "b", "r", "q", "k"]:
-			for ext in ["svg", "png"]:
-				var path := "res://assets/pieces/%s%s.%s" % [c, t, ext]
-				if ResourceLoader.exists(path):
-					_textures[c + t] = load(path)
-					break
+	set_piece_set(piece_set)
 	for k in CLS_STYLE:
 		var bp := "res://assets/badges/%s.png" % k
 		if ResourceLoader.exists(bp):
