@@ -165,6 +165,8 @@ jobs:
           python3 - <<'PY'
           p = "android/build/src/main/AndroidManifest.xml"
           s = open(p).read()
+          perms = "".join('<uses-permission android:name="android.permission.%s"%s />\n    ' % (n, ' android:maxSdkVersion="30"' if n in ("BLUETOOTH", "BLUETOOTH_ADMIN") else "") for n in ("BLUETOOTH", "BLUETOOTH_ADMIN", "BLUETOOTH_CONNECT", "BLUETOOTH_SCAN", "ACCESS_COARSE_LOCATION"))
+          s = s.replace("<application", perms + "<application", 1)
           meta = '<meta-data android:name="org.godotengine.plugin.v2.ChessBluetooth" android:value="org.dtdgy.chess.ChessBluetoothPlugin" />\n\n        <activity'
           assert "<activity\n" in s
           s = s.replace("<activity\n", meta + "\n", 1)
@@ -191,6 +193,9 @@ jobs:
           set -e
           for d in $(unzip -Z1 build/android/chess.apk | grep -E '^classes[0-9]*\.dex$'); do unzip -p build/android/chess.apk "$d"; done | strings | grep -q "org/dtdgy/chess/ChessBluetoothPlugin" || { echo "::error::Bluetooth plugin missing from APK"; exit 1; }
           echo "Bluetooth plugin found in APK"
+          AAPT=$(ls /usr/local/lib/android/sdk/build-tools/*/aapt2 | tail -1)
+          $AAPT dump permissions build/android/chess.apk | tee perms.txt
+          grep -q "BLUETOOTH_CONNECT" perms.txt || { echo "::error::BLUETOOTH_CONNECT missing from manifest"; exit 1; }
 
       - name: Export update pack
         run: |
