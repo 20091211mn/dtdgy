@@ -7,7 +7,7 @@ signal opened
 signal closed
 
 ## Replaced in CI from the SERVER_URL repository variable when it is set.
-const DEFAULT_URL := "ws://127.0.0.1:8080/ws"
+const DEFAULT_URL := "wss://chess-server.ercse3661.workers.dev/ws"
 
 static var saved_url := ""
 var url := DEFAULT_URL
