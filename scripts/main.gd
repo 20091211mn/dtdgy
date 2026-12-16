@@ -24,8 +24,10 @@ const COUNTRY_NAMES := {"ly":"Libya","sa":"Saudi Arabia","eg":"Egypt","ae":"UAE"
 const CPU_RATING := [600, 1100, 1600]
 var avatar_id := 1
 var country := ""
-var local_rating := 800
-var local_games := 0
+var local_ratings := {"bullet": 800, "blitz": 800, "rapid": 800}
+var local_games := {"bullet": 0, "blitz": 0, "rapid": 0}
+var cur_cat := "rapid"
+var setup_preview: Label
 var opp_prof := {}
 var bt_perm_asked := false
 var sound_on := true
@@ -127,8 +129,9 @@ func _ready() -> void:
 		board_theme = str(cfg.get_value("main", "board_theme", "wood"))
 		avatar_id = clampi(int(cfg.get_value("main", "avatar", 1)), 1, 12)
 		country = str(cfg.get_value("main", "country", ""))
-		local_rating = int(cfg.get_value("main", "local_rating", 800))
-		local_games = int(cfg.get_value("main", "local_games", 0))
+		for k in ["bullet", "blitz", "rapid"]:
+			local_ratings[k] = int(cfg.get_value("main", "lr_" + k, cfg.get_value("main", "local_rating", 800)))
+			local_games[k] = int(cfg.get_value("main", "lg_" + k, 0))
 		sound_on = bool(cfg.get_value("main", "sound_on", true))
 		haptics_on = bool(cfg.get_value("main", "haptics", true))
 		piece_set = str(cfg.get_value("main", "piece_set", ""))
@@ -249,8 +252,9 @@ func _save_settings() -> void:
 	cfg.set_value("main", "board_theme", board_theme)
 	cfg.set_value("main", "avatar", avatar_id)
 	cfg.set_value("main", "country", country)
-	cfg.set_value("main", "local_rating", local_rating)
-	cfg.set_value("main", "local_games", local_games)
+	for k in ["bullet", "blitz", "rapid"]:
+		cfg.set_value("main", "lr_" + k, local_ratings[k])
+		cfg.set_value("main", "lg_" + k, local_games[k])
 	cfg.set_value("main", "sound_on", sound_on)
 	if online != null:
 		cfg.set_value("main", "haptics", haptics_on)
@@ -410,7 +414,7 @@ func _build_setup() -> void:
 	var lv := VBoxContainer.new()
 	lv.add_theme_constant_override("separation", 8)
 	lv.add_child(_section(tr("Level")))
-	lv.add_child(_chip_row(["Beginner", "Casual", "Strong"], 1, func(i): level_opt.select(i), 3))
+	lv.add_child(_chip_row(["Beginner", "Casual", "Strong"], 1, func(i): level_opt.select(i); _refresh_setup_preview(), 3))
 	setup_level_box = lv
 	col.add_child(lv)
 
@@ -427,8 +431,14 @@ func _build_setup() -> void:
 	var labels: Array = []
 	for tc in TIME_CONTROLS:
 		labels.append("∞" if tc[1] == 0 else str(tc[0]).split("  ")[0])
-	tm.add_child(_chip_row(labels, 4, func(i): time_opt.select(i), 4))
+	tm.add_child(_chip_row(labels, 4, func(i): time_opt.select(i); _refresh_setup_preview(), 4))
 	col.add_child(tm)
+	setup_preview = Label.new()
+	setup_preview.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	setup_preview.add_theme_font_size_override("font_size", 18)
+	setup_preview.add_theme_color_override("font_color", UI.MUTED)
+	setup_preview.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	col.add_child(setup_preview)
 
 	setup_actions = VBoxContainer.new()
 	setup_actions.add_theme_constant_override("separation", 12)
@@ -455,6 +465,7 @@ func _open_setup(m: String) -> void:
 		"bt":
 			setup_actions.add_child(_btn("Host game", func(): _open_lobby("host_bt"), true))
 			setup_actions.add_child(_btn("Join game", func(): _open_lobby("join_bt")))
+	_refresh_setup_preview()
 	_show("setup")
 
 
@@ -1185,6 +1196,7 @@ func _start_cpu() -> void:
 	var comp := "%s (%s)" % [tr("Computer"), lname]
 	names = [player_name, comp] if color == W else [comp, player_name]
 	var tc := _selected_time()
+	cur_cat = time_category(tc[1], tc[2])
 	_start_game("cpu", color, tc[1], tc[2])
 
 
@@ -1332,6 +1344,34 @@ func _finish(code: String, headline: String) -> void:
 	_refresh_all(false)
 
 
+static func time_category(base: int, inc: int) -> String:
+	if base <= 0:
+		return "rapid"
+	var est := base + 40 * inc
+	if est < 180:
+		return "bullet"
+	if est < 600:
+		return "blitz"
+	return "rapid"
+
+
+## Elo K-factor: new players move faster, strong players more slowly.
+static func k_factor(games: int, rating: int) -> float:
+	if games < 10:
+		return 40.0
+	if rating >= 2000:
+		return 12.0
+	if rating >= 1500:
+		return 18.0
+	return 24.0
+
+
+## Rating change for a score (1 win, 0.5 draw, 0 loss) against an opponent.
+static func elo_delta(rating: int, opp: int, score: float, games: int) -> int:
+	var exp := 1.0 / (1.0 + pow(10.0, float(opp - rating) / 400.0))
+	return int(round(k_factor(games, rating) * (score - exp)))
+
+
 func _update_local_rating(code: String) -> void:
 	if mode != "cpu" or sans.size() < 2:
 		return
@@ -1342,14 +1382,30 @@ func _update_local_rating(code: String) -> void:
 		score = 1.0 if my_color == B else 0.0
 	elif code != "1/2-1/2":
 		return
+	var cat := cur_cat
 	var opp: int = CPU_RATING[cpu_level]
-	var exp := 1.0 / (1.0 + pow(10.0, float(opp - local_rating) / 400.0))
-	var k := 40.0 if local_games < 10 else 24.0
-	var delta := int(round(k * (score - exp)))
-	local_rating = maxi(100, local_rating + delta)
-	local_games += 1
+	var delta := elo_delta(local_ratings[cat], opp, score, local_games[cat])
+	local_ratings[cat] = maxi(100, local_ratings[cat] + delta)
+	local_games[cat] += 1
 	_save_settings()
-	result_label.text += "\n%s: %d (%s%d)" % [tr("Your rating"), local_rating, "+" if delta >= 0 else "", delta]
+	result_label.text += "\n%s %s: %d (%s%d)" % [tr(cat.capitalize()), tr("rating"), local_ratings[cat], "+" if delta >= 0 else "", delta]
+
+
+func _refresh_setup_preview() -> void:
+	if setup_preview == null:
+		return
+	setup_preview.visible = setup_mode == "cpu"
+	if setup_mode != "cpu":
+		return
+	var tc := _selected_time()
+	var cat := time_category(tc[1], tc[2])
+	var my: int = local_ratings[cat]
+	var opp: int = CPU_RATING[level_opt.selected]
+	var g: int = local_games[cat]
+	var w := elo_delta(my, opp, 1.0, g)
+	var d := elo_delta(my, opp, 0.5, g)
+	var l := elo_delta(my, opp, 0.0, g)
+	setup_preview.text = "%s %s: %d\n%s %+d    %s %+d    %s %+d" % [tr(cat.capitalize()), tr("rating"), my, tr("Win"), w, tr("Draw"), d, tr("Loss"), l]
 
 
 func _timeout(loser: int) -> void:
@@ -1871,7 +1927,7 @@ func _refresh_cards() -> void:
 		var rl: Label = cards[i]["rating"]
 		rl.text = ""
 		if mode == "cpu":
-			rl.text = "(%d)" % (local_rating if mine else CPU_RATING[cpu_level])
+			rl.text = "(%d)" % (local_ratings[cur_cat] if mine else CPU_RATING[cpu_level])
 		cards[i]["color"] = color
 	_update_clocks()
 

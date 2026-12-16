@@ -10,7 +10,7 @@ extends RefCounted
 
 const MATE := 100000
 const VAL := [0, 100, 320, 330, 500, 900, 0]
-const DEPTH := 2          # normal positions
+var DEPTH := 3 if OS.has_feature("pc") else 2   # normal positions (desktop can afford one more ply)
 const DEEP_DEPTH := 3     # positions with few legal moves (cheap)
 
 const PST_P := [
@@ -332,19 +332,42 @@ func classify(fen: String, uci_played: String, prev_cls: String, sans: Array) ->
 	nodes = 0
 	var legal := b.legal_moves()
 	var depth := DEEP_DEPTH if legal.size() <= 12 else DEPTH
-	var scores := root_scores(b, depth)
+	# Pass 1: exact best move (alpha-beta at the root, others only bounded).
 	var best_m := -1
 	var best_sc := -MATE * 3
-	var second_sc := -MATE * 3
-	for mv in scores:
-		var sc: int = scores[mv]
-		if sc > best_sc:
-			second_sc = best_sc
+	for e in _order(b, legal):
+		var mv: int = e & 0xFFFF
+		var u := b.make(mv)
+		var beta_c := MATE * 2 if best_m < 0 else -best_sc
+		var sc := -_search(b, depth - 1, -MATE * 2, beta_c, 1)
+		b.unmake(mv, u)
+		if best_m < 0 or sc > best_sc:
 			best_sc = sc
 			best_m = mv
-		elif sc > second_sc:
-			second_sc = sc
-	var played_sc: int = scores[m]
+	# Pass 2: exact score of the played move (full window only when it differs).
+	var played_sc := best_sc
+	if m != best_m:
+		var u2 := b.make(m)
+		played_sc = -_search(b, depth - 1, -MATE * 2, MATE * 2, 1)
+		b.unmake(m, u2)
+	# Pass 3: does any other move come within 0.15 win-prob of the best?
+	# (used for "great": the only good move). cp threshold via inverse logistic.
+	var second_sc := -MATE * 3
+	if m == best_m and legal.size() >= 3:
+		var target_wp := win_prob(best_sc) - 0.15
+		if target_wp > 0.02:
+			var thr := int(log(target_wp / (1.0 - target_wp)) / 0.00368208)
+			second_sc = thr
+			for e in _order(b, legal):
+				var mv: int = e & 0xFFFF
+				if mv == best_m:
+					continue
+				var u3 := b.make(mv)
+				var sc3 := -_search(b, depth - 1, -(thr + 1), -(thr - 1), 1)
+				b.unmake(mv, u3)
+				if sc3 > thr:
+					second_sc = sc3
+					break
 	var wp_best := win_prob(best_sc)
 	var wp_played := win_prob(played_sc)
 	var loss := maxf(0.0, wp_best - wp_played)
