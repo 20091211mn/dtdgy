@@ -11,9 +11,13 @@ export function newRating(): Rating {
 }
 
 export function provisional(x: Rating): boolean {
-  return x.rd > 110;
+  return x.games < PROVISIONAL_GAMES;
 }
 
+/** Like chess.com: the first 5 games move the rating a lot, afterwards RD is capped so a
+ * win between equal players is worth about +11 (and a loss about -11). */
+const PROVISIONAL_GAMES = 5;
+const SETTLED_RD = 65;
 const SCALE = 173.7178;
 const TAU = 0.5;
 const gf = (phi: number) => 1 / Math.sqrt(1 + (3 * phi * phi) / (Math.PI * Math.PI));
@@ -56,6 +60,8 @@ export function update(me: Rating, opp: Rating, score: number): Rating {
   const phiStar = Math.sqrt(phi * phi + sigma * sigma);
   const phiN = 1 / Math.sqrt(1 / (phiStar * phiStar) + 1 / v);
   const muN = mu + phiN * phiN * g * (score - e);
-  const rd = Math.min(350, Math.max(45, phiN * SCALE));
-  return { r: muN * SCALE + 1500, rd, vol: sigma, games: me.games + 1 };
+  let rd = Math.min(350, Math.max(45, phiN * SCALE));
+  const games = me.games + 1;
+  if (games >= PROVISIONAL_GAMES) rd = Math.min(rd, SETTLED_RD);
+  return { r: muN * SCALE + 1500, rd, vol: sigma, games };
 }

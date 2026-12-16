@@ -12,7 +12,12 @@ type Rating struct {
 
 func NewRating() *Rating { return &Rating{R: 1200, RD: 350, Vol: 0.06} }
 
-func (r *Rating) Provisional() bool { return r.RD > 110 }
+// Like chess.com: the first 5 games move the rating a lot; afterwards RD is capped
+// so a win between equal players is worth about +11.
+const provisionalGames = 5
+const settledRD = 65
+
+func (r *Rating) Provisional() bool { return r.Games < provisionalGames }
 
 const (
 	gScale = 173.7178
@@ -70,5 +75,9 @@ func (r *Rating) Update(opp *Rating, score float64) *Rating {
 	if rd > 350 {
 		rd = 350
 	}
-	return &Rating{R: muN*gScale + 1500, RD: rd, Vol: sigma, Games: r.Games + 1}
+	games := r.Games + 1
+	if games >= provisionalGames && rd > settledRD {
+		rd = settledRD
+	}
+	return &Rating{R: muN*gScale + 1500, RD: rd, Vol: sigma, Games: games}
 }
