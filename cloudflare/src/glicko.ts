@@ -15,9 +15,9 @@ export function provisional(x: Rating): boolean {
 }
 
 /** Like chess.com: the first 5 games move the rating a lot, afterwards RD is capped so a
- * win between equal players is worth about +11 (and a loss about -11). */
+ * win between equal players is worth about +8 (and a loss about -8). */
 const PROVISIONAL_GAMES = 5;
-const SETTLED_RD = 65;
+const SETTLED_RD = 53;
 const SCALE = 173.7178;
 const TAU = 0.5;
 const gf = (phi: number) => 1 / Math.sqrt(1 + (3 * phi * phi) / (Math.PI * Math.PI));
