@@ -1339,7 +1339,12 @@ func _finish(code: String, headline: String) -> void:
 	rematch_btn.text = tr("New game") if mode == "online" else tr("Rematch")
 	board_view.clear_selection()
 	board_view.interactive = false
-	_sfx("end")
+	var won := (code == "1-0" and my_color == W) or (code == "0-1" and my_color == B)
+	var lost := (code == "1-0" and my_color == B) or (code == "0-1" and my_color == W)
+	if mode == "local" or mode == "net":
+		won = code != "1/2-1/2"
+		lost = false
+	_sfx("win" if won else ("lose" if lost else "draw"))
 	_update_local_rating(code)
 	_refresh_all(false)
 
@@ -2107,14 +2112,29 @@ func _synth(freq: float, dur: float, noise: float, decay: float, vol: float = 0.
 
 
 func _build_sounds() -> void:
-	sounds = {
+	# Real recorded effects (lichess "sfx" set, AGPLv3+, see assets/sounds/CREDITS.md);
+	# the old synthesized beeps remain as a fallback if a file is missing.
+	var files := {"move": "Move", "castle": "Move", "capture": "Capture", "check": "Check",
+		"win": "Victory", "lose": "Defeat", "draw": "Draw", "notify": "GenericNotify", "lowtime": "LowTime"}
+	sounds = {}
+	for k in files:
+		var path := "res://assets/sounds/%s.ogg" % files[k]
+		if ResourceLoader.exists(path):
+			sounds[k] = load(path)
+	var fallback := {
 		"move": _synth(170.0, 0.09, 0.45, 42.0),
 		"capture": _synth(120.0, 0.16, 0.65, 26.0, 1.0),
 		"castle": _synth(150.0, 0.14, 0.5, 30.0),
 		"check": _synth(640.0, 0.28, 0.1, 10.0, 0.6),
-		"end": _synth(330.0, 0.6, 0.0, 4.0, 0.6),
+		"win": _synth(330.0, 0.6, 0.0, 4.0, 0.6),
+		"lose": _synth(330.0, 0.6, 0.0, 4.0, 0.6),
+		"draw": _synth(330.0, 0.6, 0.0, 4.0, 0.6),
 		"notify": _synth(880.0, 0.12, 0.0, 22.0, 0.4),
+		"lowtime": _synth(880.0, 0.12, 0.0, 22.0, 0.4),
 	}
+	for k in fallback:
+		if not sounds.has(k):
+			sounds[k] = fallback[k]
 	for i in 4:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
