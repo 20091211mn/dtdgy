@@ -128,8 +128,26 @@ func _process(delta: float) -> void:
 
 # ---------------------------------------------------------------- public API
 
+var hint_from := -1
+var hint_to := -1
+
+
+func set_hint(f: int, t: int) -> void:
+	hint_from = f
+	hint_to = t
+	queue_redraw()
+
+
+func clear_hint() -> void:
+	hint_from = -1
+	hint_to = -1
+	queue_redraw()
+
+
 func set_state(new_snap: PackedInt32Array, from: int, to: int, check: int, animate: bool = false) -> void:
 	snap = new_snap
+	hint_from = -1
+	hint_to = -1
 	last_from = from
 	last_to = to
 	check_sq = check
@@ -255,6 +273,17 @@ func _draw() -> void:
 			var e := 1.0 - pow(1.0 - anim_t, 3.0)
 			rect.position = _sq_rect(anim_from).position.lerp(rect.position, e)
 		_draw_piece(p, rect)
+
+	if hint_from >= 0:
+		var a := _sq_rect(hint_from).get_center()
+		var z := _sq_rect(hint_to).get_center()
+		var dir := (z - a).normalized()
+		var side := Vector2(-dir.y, dir.x)
+		var col := Color(0.35, 0.65, 0.2, 0.85)
+		var tip := z - dir * cell * 0.12
+		var base := tip - dir * cell * 0.38
+		draw_line(a + dir * cell * 0.2, base, col, cell * 0.16)
+		draw_colored_polygon(PackedVector2Array([tip, base + side * cell * 0.22, base - side * cell * 0.22]), col)
 
 	# legal-move hints
 	for t in targets:

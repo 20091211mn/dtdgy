@@ -67,6 +67,10 @@ var classes: Array = []
 var evals: Array = []
 var view_ply := 0
 var jobs: Array = []
+var draw_btn: Button
+var hint_btn: Button
+var undo_btn: Button
+var low_warned := [false, false]
 var job_busy := false
 var rematch_me := false
 var rematch_opp := false
@@ -176,6 +180,9 @@ func _process(delta: float) -> void:
 		return
 	var idx := ChessBoard.ci(board.turn)
 	clock[idx] -= delta * 1000.0
+	if clock[idx] < 10000.0 and not low_warned[idx] and base_s >= 30 and (mode == "local" or board.turn == my_color):
+		low_warned[idx] = true
+		_sfx("lowtime")
 	if clock[idx] <= 0.0:
 		clock[idx] = 0.0
 		if mode == "local" or (mode != "online" and board.turn == my_color):
@@ -683,6 +690,10 @@ func _build_lobby() -> void:
 ## True when the Bluetooth plugin is loaded and Bluetooth is on. Otherwise shows why
 ## (and asks Android to switch Bluetooth on, then retries automatically).
 func _bt_ready(kind: String) -> bool:
+	if OS.get_name() == "iOS":
+		lobby_status.text = tr("Bluetooth play is not available on iPhone. Use LAN (same Wi-Fi or hotspot) or Online.")
+		_show("lobby")
+		return false
 	if not Net.bluetooth_plugin_loaded():
 		lobby_status.text = tr("Bluetooth plugin is not in this build. Install the latest APK (Android only).")
 		_show("lobby")
@@ -1043,9 +1054,11 @@ func _build_game() -> void:
 		["left", "", func(): _goto(view_ply - 1)],
 		["right", "", func(): _goto(view_ply + 1)],
 		["half", "Draw", _on_draw_pressed],
+		["bolt", "Hint", _on_hint_pressed],
+		["refresh", "Undo", _on_takeback_pressed],
 		["flag", "Resign", _on_resign_pressed],
 	]
-	var labels := ["Options", "Flip", "Back", "Forward", "Draw", "Resign"]
+	var labels := ["Options", "Flip", "Back", "Forward", "Draw", "Hint", "Undo", "Resign"]
 	var li := 0
 	for spec in specs:
 		var b := Button.new()
@@ -1062,6 +1075,10 @@ func _build_game() -> void:
 		b.tooltip_text = spec[1]
 		b.pressed.connect(spec[2])
 		bar.add_child(b)
+		match spec[1]:
+			"Draw": draw_btn = b
+			"Hint": hint_btn = b
+			"Undo": undo_btn = b
 
 	# result overlay
 	result_panel = PanelContainer.new()
@@ -1249,6 +1266,10 @@ func _start_game(new_mode: String, color: int, base: int, inc: int) -> void:
 	result_panel.hide()
 	board_view.flipped = (color == B)
 	rematch_btn.disabled = false
+	low_warned = [false, false]
+	draw_btn.visible = mode != "cpu"
+	hint_btn.visible = mode == "cpu"
+	undo_btn.visible = mode == "cpu"
 	_show("game")
 	_relayout()
 	_refresh_all(false)
@@ -1311,6 +1332,45 @@ func _apply_move(m: int, remote: bool) -> void:
 		_end_by_rules(reason)
 	elif reason == "":
 		_maybe_cpu_move()
+
+
+func _on_hint_pressed() -> void:
+	if mode != "cpu" or not game_active or board.turn != my_color or view_ply != sans.size():
+		return
+	var fen := board.to_fen()
+	var gid := game_id
+	var ply := sans.size()
+	_toast(tr("Thinking..."))
+	WorkerThreadPool.add_task(func():
+		var a := Analyzer.new()
+		var m := a.pick_move(fen, 2)
+		_on_hint_done.call_deferred(gid, ply, m))
+
+
+func _on_hint_done(gid: int, ply: int, m: int) -> void:
+	if gid != game_id or sans.size() != ply or m < 0:
+		return
+	board_view.set_hint(ChessBoard.m_from(m), ChessBoard.m_to(m))
+
+
+func _on_takeback_pressed() -> void:
+	if mode != "cpu" or not game_active or board.turn != my_color:
+		return
+	var keep := sans.size() - 2
+	if keep < (0 if my_color == W else 1):
+		_toast(tr("Nothing to undo"))
+		return
+	for arr in [sans, ucis, move_lr, checks, classes]:
+		arr.resize(keep)
+	for arr in [snaps, fens, evals]:
+		arr.resize(keep + 1)
+	board.load_fen(fens[keep])
+	game_id += 1
+	jobs.clear()
+	view_ply = keep
+	board_view.clear_hint()
+	_sfx("move")
+	_refresh_all(false)
 
 
 func _end_by_rules(reason: String) -> void:
