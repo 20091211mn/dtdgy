@@ -103,6 +103,7 @@ var side_spacer: Control
 var bar_buttons: Array = []
 var info_label: RichTextLabel
 var review_label: RichTextLabel
+var eval_graph: EvalGraph
 var compact := false
 var result_panel: PanelContainer
 var result_label: Label
@@ -1026,6 +1027,10 @@ func _build_game() -> void:
 	side_spacer = Control.new()
 	side_spacer.size_flags_vertical = Control.SIZE_FILL
 	side.add_child(side_spacer)
+	eval_graph = EvalGraph.new()
+	eval_graph.visible = false
+	eval_graph.picked.connect(func(p: int): _goto(p))
+	side.add_child(eval_graph)
 	review_label = RichTextLabel.new()
 	review_label.bbcode_enabled = true
 	review_label.fit_content = true
@@ -1914,8 +1919,11 @@ func _refresh_review() -> void:
 		n[si] += 1
 	if n[0] + n[1] == 0 or game_active:
 		review_label.visible = false
+		eval_graph.visible = false
 		return
 	review_label.visible = true
+	eval_graph.visible = true
+	eval_graph.set_data(evals, view_ply)
 	var acc := []
 	for si in 2:
 		if n[si] == 0:
