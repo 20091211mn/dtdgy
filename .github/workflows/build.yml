@@ -221,7 +221,7 @@ jobs:
           p = "android/build/build.gradle"
           s = open(p).read()
           if "useLegacyPackaging" in s:
-              s = re.sub(r"useLegacyPackaging\s*=?\s*\w+", "useLegacyPackaging = true", s)
+              s = re.sub(r"useLegacyPackaging[^\n]*", "useLegacyPackaging = true", s)
           elif "packagingOptions {" in s:
               s = s.replace("packagingOptions {", "packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }", 1)
           else:
