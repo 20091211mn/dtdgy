@@ -39,6 +39,14 @@ class ChessBluetoothPlugin(godot: Godot) : GodotPlugin(godot) {
         SignalInfo("bt_error", String::class.java),
     )
 
+    /** Path of the bundled Stockfish binary (libstockfish.so in nativeLibraryDir) or "". */
+    @UsedByGodot
+    fun engine_path(): String {
+        val dir = activity?.applicationInfo?.nativeLibraryDir ?: return ""
+        val f = java.io.File(dir, "libstockfish.so")
+        return if (f.exists()) f.absolutePath else ""
+    }
+
     @UsedByGodot
     fun is_supported(): Boolean = adapter != null && adapter.isEnabled
 

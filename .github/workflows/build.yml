@@ -177,6 +177,59 @@ jobs:
           sed -i '0,/gradle_build\/use_gradle_build=false/s//gradle_build\/use_gradle_build=true/' export_presets.cfg
           grep -n "use_gradle_build" export_presets.cfg
 
+      - name: Cache Stockfish (Android)
+        if: matrix.preset == 'Android'
+        id: sfcache
+        uses: actions/cache@v4
+        with:
+          path: sf-android
+          key: stockfish-sf_17.1-ndk-armv8-v1
+
+      - name: Build Stockfish for Android (arm64)
+        if: matrix.preset == 'Android' && steps.sfcache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          NDK="${ANDROID_NDK_LATEST_HOME:-$(ls -d /usr/local/lib/android/sdk/ndk/* 2>/dev/null | tail -1)}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
+            NDK="$SDK/ndk/27.2.12479018"
+          fi
+          export PATH="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          aarch64-linux-android21-clang++ --version | head -1
+          git clone --depth 1 --branch sf_17.1 https://github.com/official-stockfish/Stockfish.git sf-src
+          cd sf-src/src
+          make net
+          make -j"$(nproc)" build ARCH=armv8 COMP=ndk
+          llvm-strip stockfish
+          file stockfish || true
+          ls -la stockfish
+          mkdir -p ../../sf-android
+          cp stockfish ../../sf-android/libstockfish.so
+
+      - name: Bundle Stockfish into the Android gradle build
+        if: matrix.preset == 'Android'
+        run: |
+          set -e
+          test -s sf-android/libstockfish.so
+          for d in debug release; do
+            mkdir -p android/build/libs/$d/arm64-v8a
+            cp sf-android/libstockfish.so android/build/libs/$d/arm64-v8a/libstockfish.so
+          done
+          python3 - <<'PY'
+          import re
+          p = "android/build/build.gradle"
+          s = open(p).read()
+          if "useLegacyPackaging" in s:
+              s = re.sub(r"useLegacyPackaging\s*=?\s*\w+", "useLegacyPackaging = true", s)
+          elif "packagingOptions {" in s:
+              s = s.replace("packagingOptions {", "packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }", 1)
+          else:
+              s += "\nandroid {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
+          open(p, "w").write(s)
+          PY
+          grep -n "useLegacyPackaging" -B2 -A2 android/build/build.gradle
+
       - name: Export ${{ matrix.preset }}
         run: |
           set -e
@@ -196,6 +249,15 @@ jobs:
           AAPT=$(ls /usr/local/lib/android/sdk/build-tools/*/aapt2 | tail -1)
           $AAPT dump permissions build/android/chess.apk | tee perms.txt
           grep -q "BLUETOOTH_CONNECT" perms.txt || { echo "::error::BLUETOOTH_CONNECT missing from manifest"; exit 1; }
+
+      - name: Verify Stockfish is in the APK and extractable
+        if: matrix.preset == 'Android'
+        run: |
+          set -e
+          unzip -l build/android/chess.apk | grep -q "lib/arm64-v8a/libstockfish.so" || { echo "::error::libstockfish.so missing from APK"; exit 1; }
+          AAPT=$(ls /usr/local/lib/android/sdk/build-tools/*/aapt2 | tail -1)
+          $AAPT dump xmltree --file AndroidManifest.xml build/android/chess.apk | grep -i "extractNativeLibs" | tee ext.txt || true
+          grep -qiE "extractNativeLibs.*(true|0xffffffff)" ext.txt || { echo "::error::extractNativeLibs is not enabled - the engine could not be executed on the phone"; exit 1; }
 
       - name: Export update pack
         run: |

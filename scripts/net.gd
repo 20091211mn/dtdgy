@@ -150,6 +150,13 @@ func bluetooth_available() -> bool:
 	return _bt != null and bool(_bt.call("is_supported"))
 
 
+## Path of the Stockfish binary bundled in the Android APK ("" elsewhere).
+func engine_path() -> String:
+	if _bt == null:
+		return ""
+	return str(_bt.call("engine_path"))
+
+
 func bluetooth_plugin_loaded() -> bool:
 	return _bt != null
 

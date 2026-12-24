@@ -413,7 +413,7 @@ func classify(fen: String, uci_played: String, prev_cls: String, sans: Array) ->
 ## centipawns from the mover's point of view: the position before the move
 ## (= value of the best move) and the position after the move played.
 func classify_from_evals(fen: String, uci_played: String, prev_cls: String, sans: Array,
-		cp_before_us: int, cp_after_us: int, best_uci: String) -> Dictionary:
+		cp_before_us: int, cp_after_us: int, best_uci: String, cp2_before_us: Variant = null) -> Dictionary:
 	var b := ChessBoard.new()
 	b.load_fen(fen)
 	var m := b.move_from_uci(uci_played)
@@ -446,7 +446,9 @@ func classify_from_evals(fen: String, uci_played: String, prev_cls: String, sans
 	if legal.size() > 1 and loss <= 0.02:
 		if _is_sacrifice(b, m) and wp_played >= 0.45 and wp_best < 0.90:
 			cls = "brilliant"
-		elif same and legal.size() >= 3 and (prev_cls == "mistake" or prev_cls == "blunder" or prev_cls == "miss") \
+		elif same and cp2_before_us != null and wp_best - win_prob(int(cp2_before_us)) >= 0.15 and wp_best < 0.95 and wp_played > 0.35:
+			cls = "great"
+		elif same and cp2_before_us == null and legal.size() >= 3 and (prev_cls == "mistake" or prev_cls == "blunder" or prev_cls == "miss") \
 				and wp_played > 0.35 and wp_best < 0.95:
 			cls = "great"
 	if (cls == "best" or cls == "excellent" or cls == "good") and in_book(sans):

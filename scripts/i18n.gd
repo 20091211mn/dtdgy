@@ -122,6 +122,8 @@ const AR := {
 	"Pakistan": "باكستان",
 	"Draw": "تعادل",
 	"Hint": "تلميح",
+	"Analyzing with Stockfish on your device...": "جارٍ التحليل بـ Stockfish على جهازك...",
+	"Analyzing with the online Stockfish...": "جارٍ التحليل بـ Stockfish عبر الإنترنت...",
 	"Use the arrows to step through the game.": "استخدم الأسهم للتنقل بين نقلات المباراة.",
 	"Online engine unavailable, using the built-in engine.": "المحرك الأونلاين غير متاح، سيتم استخدام المحرك الداخلي.",
 	"Analyzing the game... results appear move by move.": "جارٍ تحليل المباراة... تظهر النتائج نقلة بنقلة.",

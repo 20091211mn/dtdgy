@@ -779,10 +779,74 @@ func _load_pgn(text: String) -> void:
 	_refresh_all(false)
 	import_status.text = ""
 	_toast(tr("Analyzing the game... results appear move by move."))
+	var epath := Net.engine_path() if OS.get_name() == "Android" else ""
+	if epath != "" and _native_review(game_id, epath):
+		return
+	_toast(tr("Analyzing with the online Stockfish..."))
 	_sf_review(game_id)
 
 
 var use_sf := false
+var nat_thread: Thread
+var nat_eng: UciEngine
+var nat_cps: Array = []
+var nat_cp2: Array = []
+var nat_best: Array = []
+
+
+## Real Stockfish running on the phone (bundled in the APK). Returns false if it can't start.
+func _native_review(gid: int, path: String) -> bool:
+	var eng := UciEngine.new()
+	if not eng.start(path):
+		eng.stop()
+		return false
+	nat_eng = eng
+	nat_cps = []
+	nat_cp2 = []
+	nat_best = []
+	var fen_list: Array = fens.duplicate()
+	_toast(tr("Analyzing with Stockfish on your device..."))
+	nat_thread = Thread.new()
+	nat_thread.start(func():
+		for i in fen_list.size():
+			if gid != game_id:
+				break
+			var b := ChessBoard.new()
+			b.load_fen(fen_list[i])
+			var res := {}
+			if b.legal_moves().is_empty():
+				res = {"cp": (-10000 if b.in_check() else 0), "cp2": null, "best": ""}
+			else:
+				res = eng.analyze(fen_list[i], 450)
+			_native_result.call_deferred(gid, i, res, b.turn)
+			if res.is_empty():
+				break
+		eng.stop())
+	return true
+
+
+func _native_result(gid: int, i: int, res: Dictionary, turn: int) -> void:
+	if gid != game_id:
+		return
+	if res.is_empty():
+		_toast(tr("Online engine unavailable, using the built-in engine."))
+		for k in range(maxi(i - 1, 0), sans.size()):
+			_enqueue_job(fens[k], ucis[k], k + 1)
+		return
+	var cp_w: int = int(res["cp"]) * turn
+	nat_cps.append(cp_w)
+	nat_cp2.append(null if res["cp2"] == null else int(res["cp2"]) * turn)
+	nat_best.append(str(res["best"]))
+	evals[i] = cp_w
+	if i >= 1:
+		var prev_cls := ""
+		if i >= 2 and classes[i - 2].has("cls"):
+			prev_cls = classes[i - 2]["cls"]
+		var us: int = 1 if (i - 1) % 2 == 0 else -1
+		var c2 = nat_cp2[i - 1]
+		classes[i - 1] = Analyzer.new().classify_from_evals(fens[i - 1], ucis[i - 1], prev_cls, sans.slice(0, i),
+			nat_cps[i - 1] * us, nat_cps[i] * us, nat_best[i - 1], null if c2 == null else int(c2) * us)
+	_refresh_all(false)
 
 
 func _sf_eval(fen: String) -> Variant:
