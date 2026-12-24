@@ -281,9 +281,18 @@ jobs:
         with:
           name: Chess-iPhone
           path: dist/*
+      - name: Attach the ipa to the release (published without waiting for iOS)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 40); do
+            gh release view "build-${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break
+            sleep 15
+          done
+          gh release upload "build-${GITHUB_RUN_NUMBER}" dist/Chess-iphone-unsigned.ipa --clobber --repo "$GITHUB_REPOSITORY"
 
   release:
-    needs: [build, ios]
+    needs: [build]
     runs-on: ubuntu-latest
     if: always() && (needs.build.result == 'success' || needs.build.result == 'failure')
     steps:
