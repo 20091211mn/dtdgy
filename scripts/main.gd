@@ -81,6 +81,14 @@ var player_name := "Player"
 var menu_root: Control
 var setup_root: Control
 var settings_root: Control
+var import_root: Control
+var import_link: LineEdit
+var import_user: LineEdit
+var import_pgn: TextEdit
+var import_status: Label
+var import_btn: Button
+var chesscom: ChessCom
+var resign_btn: Button
 var setup_mode := "cpu"
 var setup_title: Label
 var setup_side_box: Control
@@ -153,6 +161,7 @@ func _ready() -> void:
 	_build_menu()
 	_build_setup()
 	_build_settings()
+	_build_import()
 	_build_lobby()
 	_build_online()
 	_build_game()
@@ -230,6 +239,7 @@ func _show(which: String) -> void:
 	menu_root.visible = which == "menu"
 	setup_root.visible = which == "setup"
 	settings_root.visible = which == "settings"
+	import_root.visible = which == "import"
 	lobby_root.visible = which == "lobby"
 	online_root.visible = which == "online"
 	game_root.visible = which == "game"
@@ -401,6 +411,11 @@ func _build_menu() -> void:
 		tile.pressed.connect(func(): _open_setup(mode_id))
 		grid.add_child(tile)
 	v.add_child(grid)
+
+	var rv := _btn("Game review", func(): _show("import"))
+	rv.icon = UI.icon("search")
+	rv.custom_minimum_size = Vector2(0, 64)
+	v.add_child(rv)
 
 	var ver := Label.new()
 	ver.text = "Build %d" % AppInfo.current_build()
@@ -658,6 +673,109 @@ func _chosen_color() -> int:
 		0: return W
 		1: return B
 		_: return W if randi() % 2 == 0 else B
+
+
+func _build_import() -> void:
+	var sh := _screen_shell(tr("Game review"), func(): _show("menu"))
+	import_root = sh["root"]
+	var v: VBoxContainer = sh["col"]
+	var info := Label.new()
+	info.text = tr("Free move-by-move review of any chess.com game. Paste the game link, or paste the PGN.")
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.add_theme_color_override("font_color", UI.MUTED)
+	v.add_child(info)
+	import_link = LineEdit.new()
+	import_link.placeholder_text = "https://www.chess.com/game/live/..."
+	v.add_child(import_link)
+	import_user = LineEdit.new()
+	import_user.placeholder_text = tr("chess.com username (optional, helps find the game)")
+	v.add_child(import_user)
+	var or_lbl := Label.new()
+	or_lbl.text = tr("or paste PGN")
+	or_lbl.add_theme_color_override("font_color", UI.MUTED)
+	v.add_child(or_lbl)
+	import_pgn = TextEdit.new()
+	import_pgn.custom_minimum_size = Vector2(0, 150)
+	import_pgn.placeholder_text = "1. e4 e5 2. Nf3 Nc6 ..."
+	v.add_child(import_pgn)
+	import_btn = _btn("Review game", _import_pressed, true)
+	v.add_child(import_btn)
+	import_status = Label.new()
+	import_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	import_status.add_theme_color_override("font_color", UI.MUTED)
+	v.add_child(import_status)
+	chesscom = ChessCom.new()
+	add_child(chesscom)
+	chesscom.finished.connect(_on_chesscom_done)
+	import_root.visible = false
+
+
+func _import_pressed() -> void:
+	var pgn := import_pgn.text.strip_edges()
+	if pgn != "":
+		_load_pgn(pgn)
+		return
+	var link := import_link.text.strip_edges()
+	if link == "":
+		import_status.text = tr("Paste a game link or a PGN first.")
+		return
+	if PgnImport.link_info(link).is_empty():
+		import_status.text = tr("This does not look like a chess.com game link.")
+		return
+	import_btn.disabled = true
+	import_status.text = tr("Fetching the game from chess.com...")
+	chesscom.fetch(link, import_user.text)
+
+
+func _on_chesscom_done(ok: bool, pgn: String, msg: String) -> void:
+	import_btn.disabled = false
+	if ok:
+		_load_pgn(pgn)
+		return
+	match msg:
+		"NEED_USERNAME":
+			import_status.text = tr("Could not read the game from the link. Type the chess.com username of one of the players, or paste the PGN (Share > PGN on chess.com).")
+		"NOT_FOUND":
+			import_status.text = tr("Game not found in the player's recent games. Check the username, or paste the PGN.")
+		_:
+			import_status.text = tr("That link is not valid.")
+
+
+func _load_pgn(text: String) -> void:
+	var p := PgnImport.parse(text)
+	if not p["ok"]:
+		match p["error"]:
+			"ILLEGAL":
+				import_status.text = tr("Could not read the PGN (move %d: %s).") % [int(p["ply"]), str(p["token"])]
+			"UNSUPPORTED_VARIANT", "UNSUPPORTED_FEN":
+				import_status.text = tr("Only standard chess games from the starting position are supported.")
+			_:
+				import_status.text = tr("No moves found in the PGN.")
+		return
+	var h: Dictionary = p["headers"]
+	var wn := str(h.get("White", tr("White")))
+	var bn := str(h.get("Black", tr("Black")))
+	if h.has("WhiteElo"):
+		wn += " (%s)" % h["WhiteElo"]
+	if h.has("BlackElo"):
+		bn += " (%s)" % h["BlackElo"]
+	names = [wn, bn]
+	_start_game("review", W, 0, 0)
+	for u in p["ucis"]:
+		var before := board.to_fen()
+		var m := board.move_from_uci(u)
+		_apply_move(m, true)
+		_enqueue_job(before, u, sans.size())
+	game_active = false
+	result_panel.hide()
+	draw_btn.visible = false
+	hint_btn.visible = false
+	undo_btn.visible = false
+	resign_btn.visible = false
+	view_ply = 0
+	_refresh_all(false)
+	import_status.text = ""
+	_toast(tr("Analyzing the game... results appear move by move."))
 
 
 func _build_lobby() -> void:
@@ -1084,6 +1202,7 @@ func _build_game() -> void:
 			"Draw": draw_btn = b
 			"Hint": hint_btn = b
 			"Undo": undo_btn = b
+			"Resign": resign_btn = b
 
 	# result overlay
 	result_panel = PanelContainer.new()
@@ -1275,6 +1394,7 @@ func _start_game(new_mode: String, color: int, base: int, inc: int) -> void:
 	draw_btn.visible = mode != "cpu"
 	hint_btn.visible = mode == "cpu"
 	undo_btn.visible = mode == "cpu"
+	resign_btn.visible = true
 	_show("game")
 	_relayout()
 	_refresh_all(false)
@@ -1970,7 +2090,7 @@ func _refresh_cards() -> void:
 		var idx := ChessBoard.ci(color)
 		cards[i]["name"].text = str(names[idx])
 		var is_cpu: bool = mode == "cpu" and color != my_color
-		var mine: bool = mode != "local" and color == my_color
+		var mine: bool = mode != "local" and mode != "review" and color == my_color
 		var avt: TextureRect = cards[i]["avatar"]
 		var avp: PanelContainer = cards[i]["avpanel"]
 		if mine:
