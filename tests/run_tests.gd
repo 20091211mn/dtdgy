@@ -14,6 +14,15 @@ func check(cond: bool, msg: String) -> void:
 
 
 func _init() -> void:
+	var an := Analyzer.new()
+	var st := "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+	var c1 := an.classify_from_evals(st, "e2e4", "", [], 30, 30, "e2e4")
+	check(c1["cls"] == "best", "sf classify: best move")
+	var c2 := an.classify_from_evals(st, "f2f3", "", [], 30, -250, "e2e4")
+	check(c2["cls"] == "blunder", "sf classify: blunder (%s)" % c2["cls"])
+	var c3 := an.classify_from_evals(st, "g2g3", "", [], 30, -20, "e2e4")
+	check(c3["cls"] in ["inaccuracy", "good"], "sf classify: small drop (%s)" % c3["cls"])
+	check(c2["best_san"] == "e4", "sf classify: best san")
 	var pgn := '[Event "Live Chess"]\n[White "alice"]\n[Black "bob"]\n[WhiteElo "1200"]\n[Result "1-0"]\n\n1. e4 {[%clk 0:03:00]} e5 {[%clk 0:03:00]} 2. Nf3 $1 Nc6 3. Bb5 a6 4. Bxc6 (4. Ba4 b5) dxc6 5. O-O Bg4 1-0'
 	var pr := PgnImport.parse(pgn)
 	check(pr["ok"] and pr["ucis"].size() == 10, "pgn import parses 10 plies")

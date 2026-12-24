@@ -29,6 +29,8 @@ func _run() -> void:
 		await create_timer(0.5).timeout
 		waited += 0.5
 	main._goto(11)
+	await _frames(20)
+	print("SIZES root ", main.game_root.size, " side ", main.side.size, " scroll ", main.review_scroll.size, " wrap ", main.side_wrap.size, " box ", main.game_box.size, " bar-bottom?")
 	await _shot("r3_review")
 	print("classes done in ", waited, "s, ply ", main.sans.size(), " active ", main.game_active)
 	quit()

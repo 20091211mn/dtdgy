@@ -89,6 +89,7 @@ var import_status: Label
 var import_btn: Button
 var chesscom: ChessCom
 var resign_btn: Button
+var review_scroll: ScrollContainer
 var setup_mode := "cpu"
 var setup_title: Label
 var setup_side_box: Control
@@ -761,11 +762,13 @@ func _load_pgn(text: String) -> void:
 		bn += " (%s)" % h["BlackElo"]
 	names = [wn, bn]
 	_start_game("review", W, 0, 0)
+	use_sf = true
 	for u in p["ucis"]:
 		var before := board.to_fen()
 		var m := board.move_from_uci(u)
 		_apply_move(m, true)
-		_enqueue_job(before, u, sans.size())
+		if not use_sf:
+			_enqueue_job(before, u, sans.size())
 	game_active = false
 	result_panel.hide()
 	draw_btn.visible = false
@@ -776,6 +779,55 @@ func _load_pgn(text: String) -> void:
 	_refresh_all(false)
 	import_status.text = ""
 	_toast(tr("Analyzing the game... results appear move by move."))
+	_sf_review(game_id)
+
+
+var use_sf := false
+
+
+func _sf_eval(fen: String) -> Variant:
+	var b := ChessBoard.new()
+	b.load_fen(fen)
+	if b.legal_moves().is_empty():
+		var cp := -10000 * b.turn if b.in_check() else 0
+		return {"cp": cp, "best": ""}
+	for attempt in 3:
+		var r = await chesscom.eval_position(fen)
+		if r != null:
+			return r
+		await get_tree().create_timer(1.5).timeout
+	return null
+
+
+## Real Stockfish evaluations (chess-api.com) of every position, then the same
+## win-probability classification as chess.com. Falls back to the built-in engine.
+func _sf_review(gid: int) -> void:
+	var n := sans.size()
+	var cps: Array = []
+	var bests: Array = []
+	for i in n + 1:
+		if gid != game_id:
+			return
+		var r = await _sf_eval(fens[i])
+		if gid != game_id:
+			return
+		if r == null:
+			_toast(tr("Online engine unavailable, using the built-in engine."))
+			use_sf = false
+			for k in range(i, n):
+				_enqueue_job(fens[k], ucis[k], k + 1)
+			return
+		cps.append(int(r["cp"]))
+		bests.append(str(r["best"]))
+		evals[i] = cps[i]
+		if i >= 1:
+			var prev_cls := ""
+			if i >= 2 and classes[i - 2].has("cls"):
+				prev_cls = classes[i - 2]["cls"]
+			var a := Analyzer.new()
+			var us: int = 1 if (i - 1) % 2 == 0 else -1
+			classes[i - 1] = a.classify_from_evals(fens[i - 1], ucis[i - 1], prev_cls, sans.slice(0, i), cps[i - 1] * us, cps[i] * us, bests[i - 1])
+		_refresh_all(false)
 
 
 func _build_lobby() -> void:
@@ -1145,10 +1197,18 @@ func _build_game() -> void:
 	side_spacer = Control.new()
 	side_spacer.size_flags_vertical = Control.SIZE_FILL
 	side.add_child(side_spacer)
+	review_scroll = ScrollContainer.new()
+	review_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	review_scroll.custom_minimum_size = Vector2(0, 100)
+	side.add_child(review_scroll)
+	var rv_box := VBoxContainer.new()
+	rv_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rv_box.add_theme_constant_override("separation", 12)
+	review_scroll.add_child(rv_box)
 	eval_graph = EvalGraph.new()
 	eval_graph.visible = false
 	eval_graph.picked.connect(func(p: int): _goto(p))
-	side.add_child(eval_graph)
+	rv_box.add_child(eval_graph)
 	review_label = RichTextLabel.new()
 	review_label.bbcode_enabled = true
 	review_label.fit_content = true
@@ -1157,7 +1217,7 @@ func _build_game() -> void:
 	review_label.add_theme_stylebox_override("normal", UI.box(UI.SURFACE, 14, 16, 14))
 	review_label.add_theme_font_size_override("normal_font_size", 20)
 	review_label.add_theme_font_size_override("bold_font_size", 20)
-	side.add_child(review_label)
+	rv_box.add_child(review_label)
 	info_label = RichTextLabel.new()
 	info_label.bbcode_enabled = true
 	info_label.fit_content = true
@@ -1166,7 +1226,7 @@ func _build_game() -> void:
 	info_label.add_theme_font_size_override("normal_font_size", 24)
 	info_label.add_theme_font_size_override("bold_font_size", 24)
 	info_label.add_theme_stylebox_override("normal", UI.box(UI.SURFACE, 14, 16, 14))
-	side.add_child(info_label)
+	rv_box.add_child(info_label)
 
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 8)
@@ -1295,7 +1355,7 @@ func _relayout() -> void:
 			_refresh_review()
 	game_box.vertical = portrait
 	move_strip.visible = portrait
-	move_list.visible = true
+	move_list.visible = not (compact and review_label.visible)
 	side_spacer.size_flags_vertical = Control.SIZE_FILL
 	board_area.size_flags_vertical = Control.SIZE_FILL
 	if portrait:
@@ -1392,6 +1452,7 @@ func _start_game(new_mode: String, color: int, base: int, inc: int) -> void:
 	rematch_btn.disabled = false
 	low_warned = [false, false]
 	draw_btn.visible = mode != "cpu"
+	use_sf = false
 	hint_btn.visible = mode == "cpu"
 	undo_btn.visible = mode == "cpu"
 	resign_btn.visible = true
@@ -2040,9 +2101,13 @@ func _refresh_review() -> void:
 	if n[0] + n[1] == 0 or game_active:
 		review_label.visible = false
 		eval_graph.visible = false
+		review_scroll.size_flags_vertical = Control.SIZE_FILL
+		move_list.visible = true
 		return
 	review_label.visible = true
 	eval_graph.visible = true
+	review_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	move_list.visible = not compact
 	eval_graph.set_data(evals, view_ply)
 	var acc := []
 	for si in 2:
@@ -2143,6 +2208,7 @@ func _update_clocks() -> void:
 		var running: bool = game_active and board.turn == color and sans.size() >= 2 and base_s > 0
 		card["clock"].text = _fmt_clock(clock[ChessBoard.ci(color)])
 		var cp: PanelContainer = card["clock_panel"]
+		cp.visible = base_s > 0
 		cp.add_theme_stylebox_override("panel", UI.box(Color("#ffffff") if running else Color("#262522"), 10, 12, 6))
 		card["clock"].add_theme_color_override("font_color", Color("#262522") if running else Color("#c3c2c1"))
 
@@ -2230,7 +2296,9 @@ func _refresh_move_list() -> void:
 
 func _refresh_info() -> void:
 	var t := ""
-	if view_ply == 0:
+	if view_ply == 0 and mode == "review":
+		t = tr("Use the arrows to step through the game.")
+	elif view_ply == 0:
 		t = tr("Tap or drag a piece to move. Use the arrows to review the game.")
 	else:
 		var c: Dictionary = classes[view_ply - 1]

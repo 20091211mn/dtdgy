@@ -407,3 +407,49 @@ func classify(fen: String, uci_played: String, prev_cls: String, sans: Array) ->
 		cls = "book"
 	out["cls"] = cls
 	return out
+
+
+## Classification from externally computed (Stockfish) evaluations, both in
+## centipawns from the mover's point of view: the position before the move
+## (= value of the best move) and the position after the move played.
+func classify_from_evals(fen: String, uci_played: String, prev_cls: String, sans: Array,
+		cp_before_us: int, cp_after_us: int, best_uci: String) -> Dictionary:
+	var b := ChessBoard.new()
+	b.load_fen(fen)
+	var m := b.move_from_uci(uci_played)
+	var us := b.turn
+	var out := {"cls": "best", "loss": 0.0, "best_uci": best_uci, "best_san": "", "cp": cp_after_us * us, "best_cp": cp_before_us * us}
+	if m < 0:
+		return out
+	var bm := b.move_from_uci(best_uci) if best_uci != "" else -1
+	if bm >= 0:
+		out["best_san"] = b.san(bm)
+	var legal := b.legal_moves()
+	var wp_best := win_prob(cp_before_us)
+	var wp_played := win_prob(cp_after_us)
+	var same := best_uci == uci_played
+	var loss := 0.0 if same else maxf(0.0, wp_best - wp_played)
+	out["loss"] = loss
+	var cls := "best"
+	if legal.size() == 1 or same:
+		cls = "best"
+	elif loss <= 0.02:
+		cls = "excellent"
+	elif loss <= 0.05:
+		cls = "good"
+	elif loss <= 0.10:
+		cls = "inaccuracy"
+	elif loss <= 0.20:
+		cls = "miss" if (prev_cls == "mistake" or prev_cls == "blunder") else "mistake"
+	else:
+		cls = "blunder"
+	if legal.size() > 1 and loss <= 0.02:
+		if _is_sacrifice(b, m) and wp_played >= 0.45 and wp_best < 0.90:
+			cls = "brilliant"
+		elif same and legal.size() >= 3 and (prev_cls == "mistake" or prev_cls == "blunder" or prev_cls == "miss") \
+				and wp_played > 0.35 and wp_best < 0.95:
+			cls = "great"
+	if (cls == "best" or cls == "excellent" or cls == "good") and in_book(sans):
+		cls = "book"
+	out["cls"] = cls
+	return out

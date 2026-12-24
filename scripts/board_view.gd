@@ -297,8 +297,8 @@ func _draw() -> void:
 	if badge_cls != "" and badge_sq >= 0 and CLS_STYLE.has(badge_cls):
 		var st: Array = CLS_STYLE[badge_cls]
 		var r := _sq_rect(badge_sq)
-		var bd := cell * 0.42
-		var bc := Vector2(r.end.x - bd * 0.35, r.position.y + bd * 0.35)
+		var bd := cell * 0.34
+		var bc := Vector2(r.end.x - bd * 0.16, r.position.y + bd * 0.16)
 		bc.x = minf(bc.x, origin.x + cell * 8.0 - bd * 0.5)
 		bc.y = maxf(bc.y, origin.y + bd * 0.5)
 		if _badge_tex.has(badge_cls):

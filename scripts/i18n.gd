@@ -122,6 +122,8 @@ const AR := {
 	"Pakistan": "باكستان",
 	"Draw": "تعادل",
 	"Hint": "تلميح",
+	"Use the arrows to step through the game.": "استخدم الأسهم للتنقل بين نقلات المباراة.",
+	"Online engine unavailable, using the built-in engine.": "المحرك الأونلاين غير متاح، سيتم استخدام المحرك الداخلي.",
 	"Analyzing the game... results appear move by move.": "جارٍ تحليل المباراة... تظهر النتائج نقلة بنقلة.",
 	"No moves found in the PGN.": "لا توجد نقلات في الـPGN.",
 	"Only standard chess games from the starting position are supported.": "المدعوم فقط الشطرنج العادي من وضع البداية.",
