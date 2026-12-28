@@ -29,6 +29,7 @@ type Account struct {
 	Name    string             `json:"name"`
 	Avatar  int                `json:"avatar,omitempty"`
 	Country string             `json:"country,omitempty"`
+	Photo   string             `json:"photo,omitempty"`
 	Created int64              `json:"created"`
 	Ratings map[string]*Rating `json:"ratings"`
 	Recent  []GameRec          `json:"recent"`

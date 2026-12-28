@@ -29,6 +29,16 @@ var local_games := {"bullet": 0, "blitz": 0, "rapid": 0}
 var cur_cat := "rapid"
 var setup_preview: Label
 var opp_prof := {}
+var net_opp := {}
+var photo_b64 := ""
+var photo_preview: TextureRect
+var photo_dlg: FileDialog
+var _tex_cache := {}
+var prof_panel: PanelContainer
+var prof_av: TextureRect
+var prof_name: Label
+var prof_info: Label
+const PHOTO_PATH := "user://photo.jpg"
 var bt_perm_asked := false
 var sound_on := true
 var premove_on := false
@@ -156,6 +166,8 @@ func _ready() -> void:
 		premove_on = bool(cfg.get_value("main", "premove", false))
 		piece_set = str(cfg.get_value("main", "piece_set", ""))
 		I18n.set_language(str(cfg.get_value("main", "lang", I18n.default_language())))
+	if FileAccess.file_exists(PHOTO_PATH):
+		photo_b64 = Marshalls.raw_to_base64(FileAccess.get_file_as_bytes(PHOTO_PATH))
 	else:
 		I18n.set_language(I18n.default_language())
 	theme = UI.make_theme()
@@ -324,6 +336,75 @@ func _screen_shell(title_text: String, back: Callable) -> Dictionary:
 		hb.add_child(title)
 		col.add_child(hb)
 	return {"root": root, "col": col, "title": title}
+
+
+func _tex_from_b64(b64: String) -> Texture2D:
+	if b64 == "":
+		return null
+	if _tex_cache.has(b64):
+		return _tex_cache[b64]
+	var img := Image.new()
+	if img.load_jpg_from_buffer(Marshalls.base64_to_raw(b64)) != OK or img.is_empty():
+		return null
+	var t := ImageTexture.create_from_image(img)
+	_tex_cache[b64] = t
+	return t
+
+
+## Centre-crop to a square, shrink to 96px and store as a small JPEG (sent to opponents).
+func _set_photo_from_file(path: String) -> bool:
+	var img := Image.load_from_file(path)
+	if img == null or img.is_empty():
+		return false
+	var side := mini(img.get_width(), img.get_height())
+	img = img.get_region(Rect2i((img.get_width() - side) / 2, (img.get_height() - side) / 2, side, side))
+	img.convert(Image.FORMAT_RGB8)
+	for px in [96, 72, 56]:
+		img.resize(px, px, Image.INTERPOLATE_LANCZOS)
+		for q in [0.8, 0.6, 0.4]:
+			var buf := img.save_jpg_to_buffer(q)
+			var b64 := Marshalls.raw_to_base64(buf)
+			if b64.length() <= 20000:
+				var f := FileAccess.open(PHOTO_PATH, FileAccess.WRITE)
+				if f:
+					f.store_buffer(buf)
+					f.close()
+				photo_b64 = b64
+				return true
+	return false
+
+
+func _remove_photo() -> void:
+	photo_b64 = ""
+	if FileAccess.file_exists(PHOTO_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(PHOTO_PATH))
+	_after_photo_change()
+
+
+func _after_photo_change() -> void:
+	if photo_preview:
+		var t := _tex_from_b64(photo_b64)
+		photo_preview.texture = t if t else load("res://assets/avatars/a%d.png" % avatar_id)
+	if online.is_open():
+		online.send({"t": "profile", "avatar": avatar_id, "country": country, "photo": photo_b64})
+	_refresh_cards()
+
+
+func _pick_photo() -> void:
+	if photo_dlg == null:
+		photo_dlg = FileDialog.new()
+		photo_dlg.use_native_dialog = true
+		photo_dlg.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		photo_dlg.access = FileDialog.ACCESS_FILESYSTEM
+		photo_dlg.filters = PackedStringArray(["*.png,*.jpg,*.jpeg,*.webp,*.bmp ; Images"])
+		photo_dlg.title = tr("Upload photo")
+		photo_dlg.file_selected.connect(func(path: String):
+			if _set_photo_from_file(path):
+				_after_photo_change()
+			else:
+				_toast(tr("Could not read the image")))
+		add_child(photo_dlg)
+	photo_dlg.popup_centered_ratio(0.9)
 
 
 func _section(text: String) -> Label:
@@ -537,10 +618,26 @@ func _build_settings() -> void:
 		var aid := i
 		ab.pressed.connect(func():
 			avatar_id = aid
-			_refresh_cards()
+			_after_photo_change()
 			_save_settings())
 		agrid.add_child(ab)
 	v.add_child(agrid)
+	v.add_child(_section(tr("Profile photo")))
+	var prow := HBoxContainer.new()
+	prow.add_theme_constant_override("separation", 12)
+	photo_preview = TextureRect.new()
+	photo_preview.custom_minimum_size = Vector2(64, 64)
+	photo_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	photo_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	var pt := _tex_from_b64(photo_b64)
+	photo_preview.texture = pt if pt else load("res://assets/avatars/a%d.png" % avatar_id)
+	prow.add_child(photo_preview)
+	var pbtn := _btn(tr("Upload photo"), _pick_photo)
+	pbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prow.add_child(pbtn)
+	var rbtn := _btn(tr("Remove"), _remove_photo)
+	prow.add_child(rbtn)
+	v.add_child(prow)
 
 	v.add_child(_section(tr("Country")))
 	var copt := OptionButton.new()
@@ -555,7 +652,9 @@ func _build_settings() -> void:
 	copt.item_selected.connect(func(idx):
 		country = "" if idx == 0 else COUNTRIES[idx - 1]
 		_refresh_cards()
-		_save_settings())
+		_save_settings()
+		if online.is_open():
+			online.send({"t": "profile", "avatar": avatar_id, "country": country, "photo": photo_b64}))
 	v.add_child(copt)
 
 	v.add_child(_section(tr("Board")))
@@ -1057,7 +1156,7 @@ func _lobby_connect_pressed() -> void:
 func _on_net_connected() -> void:
 	Net.stop_discovery()
 	if not Net.is_host:
-		Net.send({"t": "hello", "name": player_name})
+		Net.send({"t": "hello", "name": player_name, "av": avatar_id, "cc": country, "ph": photo_b64})
 		lobby_status.text = tr("Connected. Waiting for the host to start...")
 	else:
 		lobby_status.text = tr("Opponent connected.")
@@ -1074,10 +1173,12 @@ func _on_net_message(d: Dictionary) -> void:
 	match str(d.get("t", "")):
 		"hello":
 			if Net.is_host:
+				net_opp = {"av": int(d.get("av", 0)), "cc": str(d.get("cc", "")), "ph": str(d.get("ph", ""))}
 				_host_start(str(d.get("name", "Guest")), int(host_params["color"]))
 		"start":
 			var host_color := int(d.get("host_color", W))
 			var my := -host_color
+			net_opp = {"av": int(d.get("av", 0)), "cc": str(d.get("cc", "")), "ph": str(d.get("ph", ""))}
 			var host_name := str(d.get("name", "Host"))
 			var guest_name := str(d.get("guest", player_name))
 			names = [host_name if host_color == W else guest_name, host_name if host_color == B else guest_name]
@@ -1121,7 +1222,7 @@ func _host_start(guest_name: String, host_color: int) -> void:
 	var base: int = host_params["base"]
 	var inc: int = host_params["inc"]
 	Net.send({"t": "start", "host_color": host_color, "base": base, "inc": inc,
-			"name": player_name, "guest": guest_name})
+			"name": player_name, "guest": guest_name, "av": avatar_id, "cc": country, "ph": photo_b64})
 	names = [player_name if host_color == W else guest_name, player_name if host_color == B else guest_name]
 	_start_game("net", host_color, base, inc)
 
@@ -1368,6 +1469,13 @@ func _build_game() -> void:
 	toast_label.visible = false
 	add_child(toast_label)
 	_build_options_panel()
+	_build_profile_panel()
+	for ci2 in 2:
+		var pnl: PanelContainer = cards[ci2]["panel"]
+		pnl.mouse_filter = Control.MOUSE_FILTER_STOP
+		pnl.gui_input.connect(func(ev: InputEvent):
+			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+				_show_profile(ci2))
 	game_root.visible = false
 
 
@@ -1534,6 +1642,9 @@ func _on_cpu_done(gid: int, ply: int, m: int) -> void:
 func _start_game(new_mode: String, color: int, base: int, inc: int) -> void:
 	mode = new_mode
 	_clear_premove()
+	if new_mode == "net":
+		var opk := "w" if -color == W else "b"
+		opp_prof = {opk + "av": int(net_opp.get("av", 0)), opk + "cc": str(net_opp.get("cc", "")), opk + "ph": str(net_opp.get("ph", ""))}
 	my_color = color
 	base_s = base
 	inc_s = inc
@@ -2002,6 +2113,7 @@ func _online_connect() -> void:
 	online.wanted_name = player_name
 	online.wanted_avatar = avatar_id
 	online.wanted_country = country
+	online.wanted_photo = photo_b64
 	online.token = online_token
 	online.auto_reconnect = true
 	online_status.text = tr("Connecting...")
@@ -2049,7 +2161,7 @@ func _online_sync(d: Dictionary) -> void:
 	if not cur:
 		online_game_id = str(d["id"])
 		var color: int = int(d["color"])
-		opp_prof = {"wav": int(d.get("wav", 0)), "bav": int(d.get("bav", 0)), "wcc": str(d.get("wcc", "")), "bcc": str(d.get("bcc", ""))}
+		opp_prof = {"wav": int(d.get("wav", 0)), "bav": int(d.get("bav", 0)), "wcc": str(d.get("wcc", "")), "bcc": str(d.get("bcc", "")), "wph": str(d.get("wph", "")), "bph": str(d.get("bph", ""))}
 		names = [_online_name(d["white"], int(d["wr"]), d["wprov"]), _online_name(d["black"], int(d["br"]), d["bprov"])]
 		_start_game("online", W if color > 0 else B, int(d["base"]), int(d["inc"]))
 	for u in moves.slice(sans.size()):
@@ -2307,6 +2419,73 @@ func _eval_label(cp: int) -> String:
 	return Analyzer.eval_text(cp)
 
 
+## Profile data (avatar id, photo, country) to show for the player of `color`.
+func _profile_for(color: int) -> Dictionary:
+	var mine: bool = mode != "local" and mode != "review" and mode != "spectate" and color == my_color
+	if mine:
+		return {"human": true, "av": avatar_id, "ph": photo_b64, "cc": country}
+	if mode in ["online", "net", "spectate"]:
+		var pk := "w" if color == W else "b"
+		var av := int(opp_prof.get(pk + "av", 0))
+		var ph := str(opp_prof.get(pk + "ph", ""))
+		if av >= 1 or ph != "":
+			return {"human": true, "av": maxi(av, 1), "ph": ph, "cc": str(opp_prof.get(pk + "cc", ""))}
+	return {"human": false, "av": 0, "ph": "", "cc": ""}
+
+
+func _show_profile(i: int) -> void:
+	var color: int = cards[i].get("color", 0)
+	if color == 0 or mode == "local" or mode == "review":
+		return
+	var idx := ChessBoard.ci(color)
+	var pr := _profile_for(color)
+	if mode == "cpu" and color != my_color:
+		prof_av.texture = UI.icon("computer")
+	else:
+		var t := _tex_from_b64(str(pr["ph"]))
+		prof_av.texture = t if t else load("res://assets/avatars/a%d.png" % maxi(int(pr["av"]), 1))
+	prof_name.text = str(names[idx])
+	var cc: String = str(pr["cc"])
+	var lines: Array = []
+	if cc != "" and COUNTRY_NAMES.has(cc):
+		lines.append(tr("Country") + ": " + tr(COUNTRY_NAMES[cc]))
+	var rt: Label = cards[i]["rating"]
+	if rt.text != "":
+		lines.append(tr("Rating") + ": " + rt.text)
+	lines.append(tr("Plays White") if color == W else tr("Plays Black"))
+	prof_info.text = "\n".join(lines)
+	prof_panel.show()
+
+
+func _build_profile_panel() -> void:
+	prof_panel = PanelContainer.new()
+	prof_panel.add_theme_stylebox_override("panel", UI.box(Color("#262522fa"), 20, 24, 22))
+	prof_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	prof_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	prof_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	v.custom_minimum_size = Vector2(280, 0)
+	prof_panel.add_child(v)
+	prof_av = TextureRect.new()
+	prof_av.custom_minimum_size = Vector2(120, 120)
+	prof_av.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	prof_av.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	prof_av.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(prof_av)
+	prof_name = Label.new()
+	prof_name.add_theme_font_size_override("font_size", 24)
+	prof_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(prof_name)
+	prof_info = Label.new()
+	prof_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	prof_info.add_theme_color_override("font_color", UI.MUTED)
+	v.add_child(prof_info)
+	v.add_child(_btn(tr("Close"), func(): prof_panel.hide(), true))
+	prof_panel.hide()
+	add_child(prof_panel)
+
+
 func _refresh_cards() -> void:
 	var bottom_color := B if board_view.flipped else W
 	for i in 2:
@@ -2317,26 +2496,23 @@ func _refresh_cards() -> void:
 		var mine: bool = mode != "local" and mode != "review" and color == my_color
 		var avt: TextureRect = cards[i]["avatar"]
 		var avp: PanelContainer = cards[i]["avpanel"]
-		if mine:
-			avt.texture = load("res://assets/avatars/a%d.png" % avatar_id)
+		var pr := _profile_for(color)
+		var human: bool = pr["human"]
+		if human:
+			var ptex := _tex_from_b64(str(pr["ph"]))
+			avt.texture = ptex if ptex else load("res://assets/avatars/a%d.png" % int(pr["av"]))
 			avt.modulate = Color.WHITE
 			avt.custom_minimum_size = Vector2(40, 40)
+			avt.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			avt.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 			avp.add_theme_stylebox_override("panel", UI.box(Color.TRANSPARENT, 20, 0, 0))
+			avp.clip_contents = true
 		else:
 			avt.texture = UI.icon("computer" if is_cpu else "person")
 			avt.modulate = UI.MUTED
 			avt.custom_minimum_size = Vector2(26, 26)
 			avp.add_theme_stylebox_override("panel", UI.box(UI.RAISED, 10, 8, 8))
-		var cc := country if mine else ""
-		if mode == "online":
-			var pk := "w" if color == W else "b"
-			var oav := int(opp_prof.get(pk + "av", 0))
-			cc = str(opp_prof.get(pk + "cc", "")) if not mine else country
-			if not mine and oav >= 1:
-				avt.texture = load("res://assets/avatars/a%d.png" % oav)
-				avt.modulate = Color.WHITE
-				avt.custom_minimum_size = Vector2(40, 40)
-				avp.add_theme_stylebox_override("panel", UI.box(Color.TRANSPARENT, 20, 0, 0))
+		var cc: String = str(pr["cc"])
 		var fl: TextureRect = cards[i]["flag"]
 		fl.visible = cc != "" and ResourceLoader.exists("res://assets/flags/%s.png" % cc)
 		if fl.visible:

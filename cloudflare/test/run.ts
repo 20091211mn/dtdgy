@@ -112,5 +112,30 @@ console.log("ok: matchmaking range");
   assert(g.wav === 12 || g.bav === 12, "avatar clamped");
   console.log("ok: profile avatar/country");
 }
+{
+  const a = fake(hub), b = fake(hub), w = fake(hub);
+  a.send({ t: "hello", name: "spa" }); b.send({ t: "hello", name: "spb" }); w.send({ t: "hello", name: "spw" });
+  a.send({ t: "profile", avatar: 3, country: "ly", photo: "QUJD" }); b.send({ t: "profile", avatar: 4, country: "eg", photo: "bad photo!" });
+  a.send({ t: "queue", base: 600, inc: 0 }); b.send({ t: "queue", base: 600, inc: 0 });
+  const ga = a.take("game") as any, gb = b.take("game") as any;
+  assert(ga.wph === "QUJD" || ga.bph === "QUJD", "photo in snapshot");
+  assert(ga.wph === "" || ga.bph === "", "invalid photo rejected");
+  const white = ga.color > 0 ? a : b;
+  const wg = ga.color > 0 ? ga : gb;
+  white.send({ t: "move", uci: "e2e4" });
+  w.send({ t: "live" });
+  const lv = w.take("live") as any;
+  assert(lv.games.length >= 1, "live list");
+  const id = lv.games.find((x: any) => x.id === wg.id).id;
+  w.send({ t: "watch", id });
+  const sg = w.take("game") as any;
+  assert(sg.color === 0 && sg.moves.length === 1, "spectator snapshot");
+  const black = ga.color > 0 ? b : a;
+  black.send({ t: "move", uci: "e7e5" });
+  assert(w.has("move"), "spectator receives moves");
+  white.send({ t: "resign" });
+  assert(w.has("end"), "spectator receives end");
+  console.log("ok: photo + spectating");
+}
 hub.stats();
 process.exit(0);

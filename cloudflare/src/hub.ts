@@ -18,6 +18,7 @@ export interface Account {
   name: string;
   avatar?: number;
   country?: string;
+  photo?: string;
   created: number;
   ratings: Record<string, Rating>;
   recent: GameRec[];
@@ -32,6 +33,7 @@ interface Client {
   ws: Sock;
   acc: Account | null;
   game: Game | null;
+  watching: Game | null;
   queue: QueueEntry | null;
   winStart: number;
   count: number;
@@ -58,6 +60,7 @@ interface Game {
   offer: number;
   ended: boolean;
   abandon: [any, any];
+  spec: Set<Client>;
 }
 
 const CATS = ["bullet", "blitz", "rapid"];
@@ -69,6 +72,10 @@ export function category(base: number, inc: number): string {
 
 const validTC = (b: number, i: number) =>
   Number.isInteger(b) && Number.isInteger(i) && b >= 30 && b <= 3 * 3600 && i >= 0 && i <= 60;
+
+export function validPhoto(p: string): boolean {
+  return p.length <= 24000 && /^[A-Za-z0-9+/=]*$/.test(p);
+}
 
 export function validName(n: string): boolean {
   return /^[A-Za-z0-9_]{3,16}$/.test(n);
@@ -104,13 +111,14 @@ export class Hub {
 
   // ---- connection lifecycle -------------------------------------------------
   connect(ws: Sock): Client {
-    return { ws, acc: null, game: null, queue: null, winStart: Date.now(), count: 0, dead: false };
+    return { ws, acc: null, game: null, watching: null, queue: null, winStart: Date.now(), count: 0, dead: false };
   }
 
   disconnect(c: Client): void {
     if (c.dead) return;
     c.dead = true;
     this.dequeue(c);
+    this.unwatch(c);
     const a = c.acc;
     if (!a) return;
     if (this.online.get(a) === c) this.online.delete(a);
@@ -188,7 +196,17 @@ export class Hub {
       case "profile":
         a.avatar = Math.min(12, Math.max(1, Math.floor(Number(m.avatar) || 1)));
         a.country = /^[a-z]{2}$/.test(String(m.country ?? "")) ? String(m.country) : "";
+        if (typeof m.photo === "string") a.photo = validPhoto(m.photo) ? m.photo : undefined;
         this.store.save(a);
+        break;
+      case "live":
+        this.send(c, { t: "live", games: this.liveGames() });
+        break;
+      case "watch":
+        this.watch(c, String(m.id ?? ""));
+        break;
+      case "unwatch":
+        this.unwatch(c);
         break;
       case "rename":
         if (this.rename(a, String(m.name ?? ""))) this.send(c, this.profile(a));
@@ -346,7 +364,7 @@ export class Hub {
     const g: Game = {
       id: randHex(5), white: x.acc!, black: y.acc!, wc: x, bc: y, pos: Position.start(), moves: [],
       keys: new Map(), base, inc, cat, clock: [base * 1000, base * 1000], lastTick: Date.now(),
-      timer: null, offer: 0, ended: false, abandon: [null, null],
+      timer: null, offer: 0, ended: false, abandon: [null, null], spec: new Set(),
     };
     g.keys.set(g.pos.key(), 1);
     this.games.set(g.id, g);
@@ -363,6 +381,7 @@ export class Hub {
       t: "game", id: g.id, color, base: g.base, inc: g.inc, cat: g.cat, white: g.white.name, black: g.black.name,
       wr: Math.round(rw.r), br: Math.round(rb.r), wprov: provisional(rw), bprov: provisional(rb),
       wav: g.white.avatar ?? 0, bav: g.black.avatar ?? 0, wcc: g.white.country ?? "", bcc: g.black.country ?? "",
+      wph: g.white.photo ?? "", bph: g.black.photo ?? "",
       moves: g.moves, wms: g.clock[0], bms: g.clock[1], turn: g.pos.turn,
     };
   }
@@ -370,6 +389,40 @@ export class Hub {
   private both(g: Game, v: object): void {
     this.send(g.wc, v);
     this.send(g.bc, v);
+    for (const s of g.spec) this.send(s, v);
+  }
+
+  private liveGames(): object[] {
+    const rows: { id: string; white: string; black: string; wr: number; br: number; cat: string; base: number; inc: number; n: number }[] = [];
+    for (const g of this.games.values()) {
+      if (g.ended || g.moves.length < 1) continue;
+      rows.push({ id: g.id, white: g.white.name, black: g.black.name, wr: Math.round(this.rating(g.white, g.cat).r),
+        br: Math.round(this.rating(g.black, g.cat).r), cat: g.cat, base: g.base, inc: g.inc, n: g.moves.length });
+    }
+    rows.sort((x, y) => y.wr + y.br - (x.wr + x.br));
+    return rows.slice(0, 30);
+  }
+
+  private watch(c: Client, id: string): void {
+    const g = this.games.get(id);
+    if (!g || g.ended) {
+      this.send(c, { t: "error", msg: "game not found" });
+      return;
+    }
+    if (c.game === g) return;
+    this.unwatch(c);
+    if (g.spec.size >= 200) return;
+    g.spec.add(c);
+    c.watching = g;
+    const snap: any = this.snapshot(g, 0);
+    if (this.clockRunning(g)) snap[g.pos.turn > 0 ? "wms" : "bms"] -= Date.now() - g.lastTick;
+    snap.spectators = g.spec.size;
+    this.send(c, snap);
+  }
+
+  private unwatch(c: Client): void {
+    if (c.watching) c.watching.spec.delete(c);
+    c.watching = null;
   }
 
   // ---- gameplay ----------------------------------------------------------------
@@ -463,6 +516,8 @@ export class Hub {
       this.played++;
     }
     this.both(g, out);
+    for (const s of g.spec) s.watching = null;
+    g.spec.clear();
     for (const a of [g.white, g.black]) {
       this.byAcc.delete(a);
       const c = this.online.get(a);

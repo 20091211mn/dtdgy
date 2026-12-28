@@ -3,19 +3,21 @@ package main
 import (
 	"encoding/json"
 	"math"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 )
 
 type Client struct {
-	hub   *Hub
-	ws    *wsConn
-	out   chan []byte
-	acc   *Account
-	game  *Game
-	queue *queueEntry
-	seen  time.Time
+	hub      *Hub
+	ws       *wsConn
+	out      chan []byte
+	acc      *Account
+	game     *Game
+	queue    *queueEntry
+	seen     time.Time
+	watching *Game
 }
 
 type queueEntry struct {
@@ -43,6 +45,7 @@ type Game struct {
 	ended     bool
 	abandon   [2]*time.Timer
 	hub       *Hub
+	spec      map[*Client]bool
 }
 
 type Hub struct {
@@ -118,7 +121,7 @@ func (g *Game) snapshot(color int8) map[string]any {
 		"t": "game", "id": g.id, "color": color, "base": g.base, "inc": g.inc, "cat": g.cat,
 		"white": g.white.Name, "black": g.black.Name,
 		"wr": int(g.white.rating(g.cat).R + 0.5), "br": int(g.black.rating(g.cat).R + 0.5),
-		"wav": g.white.Avatar, "bav": g.black.Avatar, "wcc": g.white.Country, "bcc": g.black.Country,
+		"wav": g.white.Avatar, "bav": g.black.Avatar, "wcc": g.white.Country, "bcc": g.black.Country, "wph": g.white.Photo, "bph": g.black.Photo,
 		"wprov": g.white.rating(g.cat).Provisional(), "bprov": g.black.rating(g.cat).Provisional(),
 		"moves": g.moves, "wms": g.clock[0], "bms": g.clock[1], "turn": g.pos.Turn,
 	}
@@ -130,6 +133,74 @@ func (g *Game) both(v map[string]any) {
 			c.send(v)
 		}
 	}
+	for c := range g.spec {
+		c.send(v)
+	}
+}
+
+func (h *Hub) liveGames() []map[string]any {
+	rows := []map[string]any{}
+	for _, g := range h.games {
+		if g.ended || len(g.moves) < 1 {
+			continue
+		}
+		rows = append(rows, map[string]any{"id": g.id, "white": g.white.Name, "black": g.black.Name,
+			"wr": int(g.white.rating(g.cat).R + 0.5), "br": int(g.black.rating(g.cat).R + 0.5),
+			"cat": g.cat, "base": g.base, "inc": g.inc, "n": len(g.moves)})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		return rows[i]["wr"].(int)+rows[i]["br"].(int) > rows[j]["wr"].(int)+rows[j]["br"].(int)
+	})
+	if len(rows) > 30 {
+		rows = rows[:30]
+	}
+	return rows
+}
+
+func (h *Hub) unwatch(c *Client) {
+	if c.watching != nil {
+		delete(c.watching.spec, c)
+	}
+	c.watching = nil
+}
+
+func (h *Hub) watch(c *Client, id string) {
+	g := h.games[id]
+	if g == nil || g.ended {
+		c.send(map[string]any{"t": "error", "msg": "game not found"})
+		return
+	}
+	if c.game == g {
+		return
+	}
+	h.unwatch(c)
+	if len(g.spec) >= 200 {
+		return
+	}
+	g.spec[c] = true
+	c.watching = g
+	snap := g.snapshot(0)
+	if g.clockRunning() {
+		key := "bms"
+		if g.pos.Turn > 0 {
+			key = "wms"
+		}
+		snap[key] = snap[key].(int64) - time.Since(g.lastTick).Milliseconds()
+	}
+	snap["spectators"] = len(g.spec)
+	c.send(snap)
+}
+
+func validPhoto(p string) bool {
+	if len(p) > 24000 {
+		return false
+	}
+	for _, r := range p {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '+' || r == '/' || r == '=') {
+			return false
+		}
+	}
+	return true
 }
 
 // ---- matchmaking (hub.mu held)
@@ -186,7 +257,7 @@ func (h *Hub) startGame(x, y *Client, base, inc int) {
 		x, y = y, x
 	}
 	g := &Game{id: newToken()[:10], white: x.acc, black: y.acc, wc: x, bc: y, pos: StartPosition(),
-		moves: []string{}, keys: map[string]int{}, base: base, inc: inc, cat: category(base, inc), hub: h}
+		moves: []string{}, keys: map[string]int{}, spec: map[*Client]bool{}, base: base, inc: inc, cat: category(base, inc), hub: h}
 	g.clock = [2]int64{int64(base) * 1000, int64(base) * 1000}
 	g.keys[g.pos.Key()] = 1
 	h.games[g.id] = g
@@ -328,6 +399,10 @@ func (g *Game) finish(result, reason string) {
 		h.played++
 	}
 	g.both(out)
+	for c := range g.spec {
+		c.watching = nil
+	}
+	g.spec = map[*Client]bool{}
 	for _, a := range []*Account{g.white, g.black} {
 		delete(h.byAcc, a)
 		if c := h.online[a]; c != nil && c.game == g {
@@ -416,6 +491,7 @@ func (h *Hub) attach(c *Client, a *Account) {
 
 func (h *Hub) detach(c *Client) {
 	h.dequeue(c)
+	h.unwatch(c)
 	if c.acc == nil {
 		return
 	}
@@ -453,16 +529,18 @@ func (h *Hub) detach(c *Client) {
 }
 
 type inMsg struct {
-	T     string `json:"t"`
-	Token string `json:"token"`
-	Name  string `json:"name"`
-	Base  int    `json:"base"`
-	Inc   int    `json:"inc"`
-	UCI   string `json:"uci"`
-	Cat   string `json:"cat"`
-	Kind  string `json:"kind"`
-	Avatar  int    `json:"avatar"`
-	Country string `json:"country"`
+	T       string  `json:"t"`
+	Token   string  `json:"token"`
+	Name    string  `json:"name"`
+	Base    int     `json:"base"`
+	Inc     int     `json:"inc"`
+	UCI     string  `json:"uci"`
+	Cat     string  `json:"cat"`
+	Kind    string  `json:"kind"`
+	Avatar  int     `json:"avatar"`
+	Country string  `json:"country"`
+	Photo   *string `json:"photo"`
+	ID      string  `json:"id"`
 }
 
 func (c *Client) profile() map[string]any {
@@ -523,8 +601,21 @@ func (h *Hub) handle(c *Client, raw []byte) {
 		}
 		h.store.mu.Lock()
 		c.acc.Avatar, c.acc.Country = av, strings.ToLower(cc)
+		if m.Photo != nil {
+			if validPhoto(*m.Photo) {
+				c.acc.Photo = *m.Photo
+			} else {
+				c.acc.Photo = ""
+			}
+		}
 		h.store.dirty = true
 		h.store.mu.Unlock()
+	case "live":
+		c.send(map[string]any{"t": "live", "games": h.liveGames()})
+	case "watch":
+		h.watch(c, m.ID)
+	case "unwatch":
+		h.unwatch(c)
 	case "rename":
 		ok := h.store.Rename(c.acc, m.Name)
 		if ok {

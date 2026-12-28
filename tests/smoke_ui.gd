@@ -61,7 +61,21 @@ func _process(delta: float) -> bool:
 			main._on_resign_pressed()
 			main.confirm_action.call()
 			check(not main.game_active, "resign ends game")
+			var im := Image.create(300, 180, false, Image.FORMAT_RGBA8)
+			for yy in 180:
+				for xx in 300:
+					im.set_pixel(xx, yy, Color((xx * 7 % 255) / 255.0, (yy * 13 % 255) / 255.0, 0.5))
+			im.save_png("user://t_photo.png")
+			check(main._set_photo_from_file("user://t_photo.png"), "photo imported")
+			check(main.photo_b64.length() > 100 and main.photo_b64.length() <= 20000, "photo size " + str(main.photo_b64.length()))
+			check(main._tex_from_b64(main.photo_b64) != null, "photo decodes")
+			main.net_opp = {"av": 5, "cc": "ly", "ph": main.photo_b64}
 			main._start_game("net", main.W, 0, 0)
+			check(main._profile_for(-1)["cc"] == "ly" and main._profile_for(-1)["av"] == 5, "opponent profile in net mode")
+			main._refresh_cards()
+			main._show_profile(0)
+			check(main.prof_panel.visible, "profile popup opens")
+			main._remove_photo()
 			main.premove_on = true
 			main._on_move_requested(12, 28, 0)
 			check(main._premove_allowed(), "premove allowed on opponent turn")
