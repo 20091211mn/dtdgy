@@ -16,6 +16,8 @@ func check(cond: bool, msg: String) -> void:
 
 
 var finished := false
+var drain := false
+var drain_t := 0.0
 var quit_frames := 0
 
 
@@ -24,6 +26,14 @@ func _process(delta: float) -> bool:
 		quit_frames += 1
 		if quit_frames > 5:
 			quit(fails)
+		return false
+	if drain:
+		drain_t += delta
+		if (not main.job_busy and main.jobs.is_empty() and drain_t > 0.3) or drain_t > 20.0:
+			print("FAILS: ", fails)
+			root.remove_child(main)
+			main.free()
+			finished = true
 		return false
 	frame += 1
 	elapsed += delta
@@ -102,9 +112,9 @@ func _process(delta: float) -> bool:
 			main._apply_move(main.board.move_from_uci("e7e5"), true)
 			main._run_premove()
 			check(main.sans.size() == 3 and main.sans[2] == "Nf3", "premove executed: " + str(main.sans))
-			print("FAILS: ", fails)
-			root.remove_child(main)
-			main.free()
-			finished = true
+			main.game_active = false
+			main.jobs.clear()
+			drain = true
+			return false
 			return false
 	return false
