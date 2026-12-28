@@ -30,6 +30,10 @@ var cur_cat := "rapid"
 var setup_preview: Label
 var opp_prof := {}
 var net_opp := {}
+var join_spectate := false
+var spectate_src := ""
+var live_list: ItemList
+var lobby_watch: Button
 var photo_b64 := ""
 var photo_preview: TextureRect
 var photo_dlg: FileDialog
@@ -214,7 +218,7 @@ func _process(delta: float) -> void:
 		_sfx("lowtime")
 	if clock[idx] <= 0.0:
 		clock[idx] = 0.0
-		if mode == "local" or (mode != "online" and board.turn == my_color):
+		if mode == "local" or (mode != "online" and mode != "spectate" and board.turn == my_color):
 			_timeout(board.turn)
 	_update_clocks()
 
@@ -1025,6 +1029,8 @@ func _build_lobby() -> void:
 	v.add_child(lobby_list)
 	lobby_connect = _btn("Connect", _lobby_connect_pressed, true)
 	v.add_child(lobby_connect)
+	lobby_watch = _btn("Watch game", _lobby_watch_pressed)
+	v.add_child(lobby_watch)
 	lobby_root.visible = false
 
 
@@ -1066,6 +1072,7 @@ func _open_lobby(kind: String) -> void:
 	lobby_ip.visible = kind == "join_lan"
 	lobby_list.visible = kind.begins_with("join")
 	lobby_connect.visible = kind == "join_lan"
+	lobby_watch.visible = kind == "join_lan"
 	lobby_list.clear()
 	if kind.ends_with("bt") and OS.get_name() == "Android" and not bt_perm_asked:
 		var granted := OS.get_granted_permissions()
@@ -1127,7 +1134,8 @@ func _refresh_lobby_hosts() -> void:
 		lobby_list.set_item_disabled(0, true)
 		return
 	for ip in Net.found_hosts:
-		lobby_list.add_item("%s  (%s)" % [Net.found_hosts[ip]["name"], ip])
+		var live: bool = Net.found_hosts[ip].get("live", false)
+		lobby_list.add_item("%s%s  (%s)" % ["[LIVE] " if live else "", Net.found_hosts[ip]["name"], ip])
 		lobby_list.set_item_metadata(lobby_list.item_count - 1, ip)
 
 
@@ -1135,13 +1143,24 @@ func _on_lobby_item(idx: int) -> void:
 	var target := str(lobby_list.get_item_metadata(idx))
 	if lobby_kind == "join_lan":
 		lobby_ip.text = target
-		_lobby_connect_pressed()
+		join_spectate = bool(Net.found_hosts.get(target, {}).get("live", false))
+		_lobby_join_ip()
 	elif lobby_kind == "join_bt":
 		lobby_status.text = tr("Connecting...")
 		Net.join_bluetooth(target)
 
 
+func _lobby_watch_pressed() -> void:
+	join_spectate = true
+	_lobby_join_ip()
+
+
 func _lobby_connect_pressed() -> void:
+	join_spectate = false
+	_lobby_join_ip()
+
+
+func _lobby_join_ip() -> void:
 	if lobby_kind != "join_lan":
 		return
 	var err := Net.join_lan(lobby_ip.text)
@@ -1155,7 +1174,10 @@ func _lobby_connect_pressed() -> void:
 
 func _on_net_connected() -> void:
 	Net.stop_discovery()
-	if not Net.is_host:
+	if not Net.is_host and join_spectate:
+		Net.send({"t": "watch", "name": player_name})
+		lobby_status.text = tr("Connected. Waiting for the game...")
+	elif not Net.is_host:
 		Net.send({"t": "hello", "name": player_name, "av": avatar_id, "cc": country, "ph": photo_b64})
 		lobby_status.text = tr("Connected. Waiting for the host to start...")
 	else:
@@ -1163,14 +1185,41 @@ func _on_net_connected() -> void:
 
 
 func _on_net_disconnected() -> void:
-	if game_active:
+	if mode == "spectate" and game_active:
+		_finish("*", tr("Game ended"))
+	elif game_active:
 		_finish("*", tr("Opponent disconnected"))
 	elif lobby_root.visible:
 		lobby_status.text = tr("Disconnected.")
 
 
 func _on_net_message(d: Dictionary) -> void:
+	var from := int(d.get("_from", 0))
+	if Net.is_host and Net.mode == Net.Mode.LAN:
+		if str(d.get("t", "")) == "watch":
+			Net.add_spectator(from)
+			if game_active and mode == "net":
+				Net.send_to(from, _spec_sync_msg())
+			else:
+				Net.send_to(from, {"t": "spec_none"})
+			return
+		if from != Net.player_peer:
+			return
 	match str(d.get("t", "")):
+		"spec_none":
+			lobby_status.text = tr("No game is being played on this host right now.")
+		"spec_sync":
+			_spec_start(d)
+		"spec_move":
+			if mode == "spectate" and game_active:
+				var sm := board.move_from_uci(str(d.get("uci", "")))
+				if sm >= 0:
+					_apply_move(sm, true)
+				clock = [float(d.get("wms", clock[0])), float(d.get("bms", clock[1]))]
+				_update_clocks()
+		"spec_end":
+			if mode == "spectate" and game_active:
+				_finish(str(d.get("code", "*")), str(d.get("headline", "")))
 		"hello":
 			if Net.is_host:
 				net_opp = {"av": int(d.get("av", 0)), "cc": str(d.get("cc", "")), "ph": str(d.get("ph", ""))}
@@ -1215,6 +1264,28 @@ func _on_net_message(d: Dictionary) -> void:
 
 
 var _guest_name := "Guest"
+
+
+func _spec_sync_msg() -> Dictionary:
+	var w := _profile_for(W)
+	var b := _profile_for(B)
+	return {"t": "spec_sync", "white": names[0], "black": names[1], "base": base_s, "inc": inc_s,
+		"moves": ucis.duplicate(), "wms": clock[0], "bms": clock[1],
+		"wav": w["av"], "bav": b["av"], "wcc": w["cc"], "bcc": b["cc"], "wph": w["ph"], "bph": b["ph"]}
+
+
+func _spec_start(d: Dictionary) -> void:
+	spectate_src = "lan"
+	opp_prof = {"wav": int(d.get("wav", 0)), "bav": int(d.get("bav", 0)), "wcc": str(d.get("wcc", "")),
+		"bcc": str(d.get("bcc", "")), "wph": str(d.get("wph", "")), "bph": str(d.get("bph", ""))}
+	names = [str(d.get("white", "?")), str(d.get("black", "?"))]
+	_start_game("spectate", W, int(d.get("base", 0)), int(d.get("inc", 0)))
+	for u in d.get("moves", []):
+		var m := board.move_from_uci(str(u))
+		if m >= 0:
+			_apply_move(m, true)
+	clock = [float(d.get("wms", 0)), float(d.get("bms", 0))]
+	_update_clocks()
 
 
 func _host_start(guest_name: String, host_color: int) -> void:
@@ -1669,11 +1740,12 @@ func _start_game(new_mode: String, color: int, base: int, inc: int) -> void:
 	board_view.flipped = (color == B)
 	rematch_btn.disabled = false
 	low_warned = [false, false]
-	draw_btn.visible = mode != "cpu"
+	draw_btn.visible = mode != "cpu" and mode != "spectate"
 	use_sf = false
 	hint_btn.visible = mode == "cpu"
 	undo_btn.visible = mode == "cpu"
-	resign_btn.visible = true
+	resign_btn.visible = mode != "spectate"
+	rematch_btn.visible = mode != "spectate"
 	_show("game")
 	_relayout()
 	_refresh_all(false)
@@ -1687,7 +1759,7 @@ func _premove_allowed() -> bool:
 
 
 func _can_pick(s: int) -> bool:
-	if not game_active or view_ply != sans.size():
+	if not game_active or view_ply != sans.size() or mode == "spectate":
 		return false
 	var pm := _premove_allowed()
 	if mode != "local" and board.turn != my_color and not pm:
@@ -1773,6 +1845,8 @@ func _apply_move(m: int, remote: bool) -> void:
 		Net.send({"t": "move", "uci": info["uci"], "clock": clock[ChessBoard.ci(mover)]})
 	elif mode == "online" and not remote:
 		online.send({"t": "move", "uci": info["uci"]})
+	if mode == "net" and Net.is_host and not Net.spec_peers.is_empty():
+		Net.send_spec({"t": "spec_move", "uci": info["uci"], "wms": clock[0], "bms": clock[1]})
 	view_ply = sans.size()
 	_enqueue_job(fen_before, info["uci"], sans.size())
 	var reason := board.result_reason()
@@ -1851,6 +1925,9 @@ func _finish(code: String, headline: String) -> void:
 	result_code = code
 	result_label.text = headline
 	result_panel.show()
+	if mode == "net" and Net.is_host and not Net.spec_peers.is_empty():
+		Net.send_spec({"t": "spec_end", "code": code, "headline": headline})
+	rematch_btn.visible = mode != "spectate"
 	rematch_btn.disabled = mode == "net" and Net.mode == Net.Mode.NONE
 	rematch_btn.text = tr("New game") if mode == "online" else tr("Rematch")
 	board_view.clear_selection()
@@ -1990,13 +2067,21 @@ func _on_rematch_pressed() -> void:
 
 
 func _on_menu_pressed() -> void:
-	if game_active:
+	if game_active and mode != "spectate":
 		_confirm(tr("Leave the game? It counts as a loss in online games."), _leave)
 	else:
 		_leave()
 
 
 func _leave() -> void:
+	if mode == "spectate" and spectate_src == "online" and online.is_open():
+		online.send({"t": "unwatch"})
+		game_active = false
+		game_id += 1
+		jobs.clear()
+		result_panel.hide()
+		_show("online")
+		return
 	if mode == "online":
 		if game_active:
 			online.send({"t": "resign"})
@@ -2080,6 +2165,15 @@ func _build_online() -> void:
 		lb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lbrow.add_child(lb)
 	v.add_child(lbrow)
+	v.add_child(_section(tr("Watch")))
+	v.add_child(_btn(tr("Live games"), func(): online.send({"t": "live"})))
+	live_list = ItemList.new()
+	live_list.custom_minimum_size = Vector2(0, 220)
+	live_list.add_theme_stylebox_override("panel", UI.box(UI.SURFACE, 14, 12, 12))
+	live_list.add_theme_font_size_override("font_size", 18)
+	live_list.item_activated.connect(func(i: int): online.send({"t": "watch", "id": str(live_list.get_item_metadata(i))}))
+	live_list.visible = false
+	v.add_child(live_list)
 	online_lb = RichTextLabel.new()
 	online_lb.bbcode_enabled = true
 	online_lb.fit_content = true
@@ -2157,13 +2251,15 @@ func _online_name(n: String, r: int, prov: bool) -> String:
 
 func _online_sync(d: Dictionary) -> void:
 	var moves: Array = d["moves"] if d.get("moves") is Array else []
-	var cur := (online_game_id == str(d["id"]) and mode == "online" and game_active)
+	var color: int = int(d["color"])
+	var smode := "spectate" if color == 0 else "online"
+	var cur := (online_game_id == str(d["id"]) and mode == smode and game_active)
 	if not cur:
 		online_game_id = str(d["id"])
-		var color: int = int(d["color"])
+		spectate_src = "online"
 		opp_prof = {"wav": int(d.get("wav", 0)), "bav": int(d.get("bav", 0)), "wcc": str(d.get("wcc", "")), "bcc": str(d.get("bcc", "")), "wph": str(d.get("wph", "")), "bph": str(d.get("bph", ""))}
 		names = [_online_name(d["white"], int(d["wr"]), d["wprov"]), _online_name(d["black"], int(d["br"]), d["bprov"])]
-		_start_game("online", W if color > 0 else B, int(d["base"]), int(d["inc"]))
+		_start_game(smode, W if color >= 0 else B, int(d["base"]), int(d["inc"]))
 	for u in moves.slice(sans.size()):
 		_online_play_uci(str(u))
 	clock = [float(d["wms"]), float(d["bms"])]
@@ -2195,6 +2291,15 @@ func _on_online_message(d: Dictionary) -> void:
 			online_status.text = tr("Searching...")
 			online_cancel.visible = true
 			online_tc_box.modulate.a = 0.4
+		"live":
+			live_list.clear()
+			for g in d.get("games", []):
+				live_list.add_item("%s (%d)  vs  %s (%d)   %s  -  %d" % [g["white"], int(g["wr"]), g["black"], int(g["br"]), String(g["cat"]).capitalize(), int(g["n"])])
+				live_list.set_item_metadata(live_list.item_count - 1, str(g["id"]))
+			if live_list.item_count == 0:
+				live_list.add_item(tr("No live games right now."))
+				live_list.set_item_disabled(0, true)
+			live_list.visible = true
 		"unqueued":
 			online_searching = false
 			online_cancel.visible = false
@@ -2205,13 +2310,13 @@ func _on_online_message(d: Dictionary) -> void:
 			online_cancel.visible = false
 			_online_sync(d)
 		"move":
-			if mode == "online" and game_active:
+			if (mode == "online" or mode == "spectate") and game_active:
 				if int(d["ply"]) > sans.size():
 					_online_play_uci(str(d["uci"]))
 				clock = [float(d["wms"]), float(d["bms"])]
 				_update_clocks()
 		"end":
-			if mode != "online" or not game_active:
+			if (mode != "online" and mode != "spectate") or not game_active:
 				return
 			clock = [float(d["wms"]), float(d["bms"])]
 			_online_end(d)
@@ -2267,7 +2372,7 @@ func _online_end(d: Dictionary) -> void:
 			headline = tr("Draw by threefold repetition")
 		_:
 			headline = tr("Draw agreed")
-	if d.has("wdelta"):
+	if d.has("wdelta") and mode != "spectate":
 		var mine: int = int(d["wdelta"]) if my_color == W else int(d["bdelta"])
 		var now_r: int = int(d["wr"]) if my_color == W else int(d["br"])
 		headline += "\n%d (%s%d)" % [now_r, "+" if mine >= 0 else "", mine]
@@ -2340,7 +2445,7 @@ func _refresh_all(animate: bool) -> void:
 		if checks[view_ply - 1]:
 			chk = _king_square(snap, W if view_ply % 2 == 0 else B)
 	board_view.set_state(snap, lf, lt, chk, animate and view_ply == sans.size())
-	board_view.interactive = game_active and view_ply == sans.size() and (mode == "local" or board.turn == my_color or _premove_allowed())
+	board_view.interactive = game_active and mode != "spectate" and view_ply == sans.size() and (mode == "local" or board.turn == my_color or _premove_allowed())
 	if view_ply > 0 and classes[view_ply - 1].has("cls"):
 		board_view.set_badge(classes[view_ply - 1]["cls"], lt)
 	else:

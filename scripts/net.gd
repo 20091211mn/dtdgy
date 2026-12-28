@@ -22,6 +22,9 @@ var is_host := false
 var player_name := "Player"
 ## ip -> {"name": String, "seen": float}
 var found_hosts := {}
+## LAN host: the player's peer id (0 = none yet) and the spectators' ids.
+var player_peer := 0
+var spec_peers: Array = []
 
 var _udp_send: PacketPeerUDP
 var _udp_listen: PacketPeerUDP
@@ -33,7 +36,7 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(_on_lan_connected)
 	multiplayer.connection_failed.connect(func(): connect_failed.emit("Could not reach the host"))
 	multiplayer.peer_connected.connect(_on_lan_peer_connected)
-	multiplayer.peer_disconnected.connect(func(_id): _lost())
+	multiplayer.peer_disconnected.connect(_on_lan_peer_left)
 	multiplayer.server_disconnected.connect(_lost)
 	if Engine.has_singleton(BT_SINGLETON):
 		_bt = Engine.get_singleton(BT_SINGLETON)
@@ -48,7 +51,7 @@ func _process(delta: float) -> void:
 		_broadcast_timer += delta
 		if _broadcast_timer >= 1.0:
 			_broadcast_timer = 0.0
-			var pkt := JSON.stringify({"game": "dtdgy-chess", "name": player_name, "port": PORT})
+			var pkt := JSON.stringify({"game": "dtdgy-chess", "name": player_name, "port": PORT, "live": player_peer != 0})
 			_udp_send.put_packet(pkt.to_utf8_buffer())
 	if _udp_listen != null:
 		while _udp_listen.get_available_packet_count() > 0:
@@ -56,7 +59,7 @@ func _process(delta: float) -> void:
 			var txt := _udp_listen.get_packet().get_string_from_utf8()
 			var d = JSON.parse_string(txt)
 			if d is Dictionary and d.get("game", "") == "dtdgy-chess":
-				found_hosts[ip] = {"name": str(d.get("name", "?")), "seen": Time.get_ticks_msec() / 1000.0}
+				found_hosts[ip] = {"name": str(d.get("name", "?")), "seen": Time.get_ticks_msec() / 1000.0, "live": bool(d.get("live", false))}
 				hosts_changed.emit()
 		var now := Time.get_ticks_msec() / 1000.0
 		var stale: Array = []
@@ -82,12 +85,14 @@ static func local_ips() -> PackedStringArray:
 func host_lan() -> Error:
 	close()
 	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_server(PORT, 1)
+	var err := peer.create_server(PORT, 12)
 	if err != OK:
 		return err
 	multiplayer.multiplayer_peer = peer
 	mode = Mode.LAN
 	is_host = true
+	player_peer = 0
+	spec_peers.clear()
 	_udp_send = PacketPeerUDP.new()
 	_udp_send.set_broadcast_enabled(true)
 	_udp_send.set_dest_address("255.255.255.255", DISCOVERY_PORT)
@@ -121,11 +126,35 @@ func stop_discovery() -> void:
 	found_hosts.clear()
 
 
-func _on_lan_peer_connected(_id: int) -> void:
-	# Host side: the guest has arrived; stop advertising.
-	if is_host:
-		_stop_broadcast()
+func _on_lan_peer_connected(id: int) -> void:
+	# Host side: the first peer is the opponent; later ones may ask to watch.
+	# Advertising continues so spectators can find the game.
+	if is_host and player_peer == 0:
+		player_peer = id
 		connected.emit()
+
+
+func _on_lan_peer_left(id: int) -> void:
+	if id == player_peer:
+		player_peer = 0
+		_lost()
+	else:
+		spec_peers.erase(id)
+
+
+func add_spectator(id: int) -> void:
+	if id != player_peer and not spec_peers.has(id):
+		spec_peers.append(id)
+
+
+func send_to(id: int, d: Dictionary) -> void:
+	if mode == Mode.LAN and multiplayer.multiplayer_peer != null:
+		_rpc_msg.rpc_id(id, JSON.stringify(d))
+
+
+func send_spec(d: Dictionary) -> void:
+	for id in spec_peers:
+		send_to(id, d)
 
 
 func _on_lan_connected() -> void:
@@ -141,7 +170,7 @@ func _stop_broadcast() -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_msg(json: String) -> void:
-	_deliver(json)
+	_deliver(json, multiplayer.get_remote_sender_id())
 
 
 # ---------------------------------------------------------------- Bluetooth
@@ -208,15 +237,20 @@ func send(d: Dictionary) -> void:
 	match mode:
 		Mode.LAN:
 			if multiplayer.multiplayer_peer != null and multiplayer.get_peers().size() > 0:
-				_rpc_msg.rpc(json)
+				if is_host:
+					if player_peer != 0:
+						_rpc_msg.rpc_id(player_peer, json)
+				else:
+					_rpc_msg.rpc(json)
 		Mode.BLUETOOTH:
 			if _bt != null:
 				_bt.call("send", json)
 
 
-func _deliver(json: String) -> void:
+func _deliver(json: String, from: int = 0) -> void:
 	var d = JSON.parse_string(json)
 	if d is Dictionary:
+		d["_from"] = from
 		message.emit(d)
 
 
@@ -229,6 +263,8 @@ func close() -> void:
 	var old := mode
 	mode = Mode.NONE  # set first so disconnect callbacks stay silent
 	is_host = false
+	player_peer = 0
+	spec_peers.clear()
 	_stop_broadcast()
 	if multiplayer.multiplayer_peer != null:
 		multiplayer.multiplayer_peer.close()
