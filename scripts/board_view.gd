@@ -7,6 +7,7 @@ extends Control
 ## otherwise Unicode chess glyphs from a system font are drawn.
 
 signal move_requested(from_sq: int, to_sq: int, promo: int)
+signal premove_cleared
 
 const GLYPH := {
 	1: "♟︎", 2: "♞", 3: "♝", 4: "♜", 5: "♛", 6: "♚",
@@ -40,6 +41,8 @@ var last_move_color := Color(1.0, 1.0, 0.2, 0.5)
 
 var flipped := false
 var interactive := false
+var premove_from := -1
+var premove_to := -1
 var legal_from: Callable   # (from_sq: int) -> PackedInt32Array of legal moves
 var can_pick: Callable     # (sq: int) -> bool
 
@@ -245,6 +248,9 @@ func _draw() -> void:
 		draw_rect(_sq_rect(last_to), last_move_color)
 	if selected >= 0:
 		draw_rect(_sq_rect(selected), last_move_color)
+	if premove_from >= 0:
+		draw_rect(_sq_rect(premove_from), Color(0.85, 0.15, 0.15, 0.55))
+		draw_rect(_sq_rect(premove_to), Color(0.85, 0.15, 0.15, 0.55))
 	if check_sq >= 0:
 		var c := _sq_rect(check_sq).get_center()
 		for i in 6:
@@ -359,6 +365,8 @@ func _press(pos: Vector2) -> void:
 	if not interactive:
 		return
 	var s := _pos_to_sq(pos)
+	if premove_from >= 0 and not (can_pick.is_valid() and can_pick.call(s)) and not (selected >= 0 and targets.has(s)):
+		premove_cleared.emit()
 	if s < 0:
 		clear_selection()
 		return

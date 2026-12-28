@@ -31,6 +31,11 @@ var setup_preview: Label
 var opp_prof := {}
 var bt_perm_asked := false
 var sound_on := true
+var premove_on := false
+var pm_from := -1
+var pm_to := -1
+var pm_promo := 0
+var opts_panel: PanelContainer
 var haptics_on := true
 var piece_set := ""
 const PIECE_SETS := [["", "Classic"], ["merida", "Merida"], ["chessnut", "Chessnut"], ["celtic", "Celtic"], ["spatial", "Spatial"]]
@@ -148,6 +153,7 @@ func _ready() -> void:
 			local_games[k] = int(cfg.get_value("main", "lg_" + k, 0))
 		sound_on = bool(cfg.get_value("main", "sound_on", true))
 		haptics_on = bool(cfg.get_value("main", "haptics", true))
+		premove_on = bool(cfg.get_value("main", "premove", false))
 		piece_set = str(cfg.get_value("main", "piece_set", ""))
 		I18n.set_language(str(cfg.get_value("main", "lang", I18n.default_language())))
 	else:
@@ -278,6 +284,7 @@ func _save_settings() -> void:
 	if online != null:
 		cfg.set_value("main", "haptics", haptics_on)
 	cfg.set_value("main", "piece_set", piece_set)
+	cfg.set_value("main", "premove", premove_on)
 	cfg.save(SETTINGS)
 
 
@@ -1237,6 +1244,7 @@ func _build_game() -> void:
 	board_view.can_pick = _can_pick
 	board_view.legal_from = _legal_from
 	board_view.move_requested.connect(_on_move_requested)
+	board_view.premove_cleared.connect(_clear_premove)
 	ar.add_child(board_view)
 	board_col.add_child(cards[1]["panel"])
 
@@ -1296,7 +1304,7 @@ func _build_game() -> void:
 	bar.add_theme_constant_override("separation", 8)
 	side.add_child(bar)
 	var specs := [
-		["menu", "Menu", _on_menu_pressed],
+		["menu", "Menu", _on_options_pressed],
 		["flip", "Flip", func(): board_view.flipped = not board_view.flipped; _refresh_all(false)],
 		["left", "", func(): _goto(view_ply - 1)],
 		["right", "", func(): _goto(view_ply + 1)],
@@ -1359,7 +1367,41 @@ func _build_game() -> void:
 	toast_label.offset_top = -90
 	toast_label.visible = false
 	add_child(toast_label)
+	_build_options_panel()
 	game_root.visible = false
+
+
+func _build_options_panel() -> void:
+	opts_panel = PanelContainer.new()
+	opts_panel.add_theme_stylebox_override("panel", UI.box(Color("#262522f7"), 20, 24, 22))
+	opts_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	opts_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	opts_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	v.custom_minimum_size = Vector2(300, 0)
+	opts_panel.add_child(v)
+	var t := Label.new()
+	t.text = tr("Options")
+	t.add_theme_font_size_override("font_size", 24)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(t)
+	var toggles := [
+		["Premoves", premove_on, func(on): premove_on = on; _clear_premove(); _refresh_all(false); _save_settings()],
+		["Sound", sound_on, func(on): sound_on = on; _save_settings()],
+		["Vibration", haptics_on, func(on): haptics_on = on; _save_settings()],
+	]
+	for tg in toggles:
+		var cb := CheckButton.new()
+		cb.text = tr(tg[0])
+		cb.button_pressed = tg[1]
+		cb.custom_minimum_size = Vector2(0, 52)
+		cb.toggled.connect(tg[2])
+		v.add_child(cb)
+	v.add_child(_btn(tr("Leave game"), func(): opts_panel.hide(); _on_menu_pressed()))
+	v.add_child(_btn(tr("Close"), func(): opts_panel.hide(), true))
+	opts_panel.hide()
+	add_child(opts_panel)
 
 
 func _build_dialogs() -> void:
@@ -1491,6 +1533,7 @@ func _on_cpu_done(gid: int, ply: int, m: int) -> void:
 
 func _start_game(new_mode: String, color: int, base: int, inc: int) -> void:
 	mode = new_mode
+	_clear_premove()
 	my_color = color
 	base_s = base
 	inc_s = inc
@@ -1527,27 +1570,74 @@ func _start_game(new_mode: String, color: int, base: int, inc: int) -> void:
 	_maybe_cpu_move()
 
 
+func _premove_allowed() -> bool:
+	return premove_on and game_active and mode in ["cpu", "net", "online"] \
+		and view_ply == sans.size() and board.turn != my_color
+
+
 func _can_pick(s: int) -> bool:
 	if not game_active or view_ply != sans.size():
 		return false
-	if mode != "local" and board.turn != my_color:
+	var pm := _premove_allowed()
+	if mode != "local" and board.turn != my_color and not pm:
 		return false
 	var p := board.sq[s]
+	if pm:
+		return p != 0 and (p > 0) == (my_color > 0)
 	return p != 0 and (p > 0) == (board.turn > 0)
 
 
 func _legal_from(s: int) -> PackedInt32Array:
 	var res := PackedInt32Array()
-	for m in board.legal_moves():
+	var b := board
+	if _premove_allowed():
+		b = board.clone()
+		b.turn = my_color
+		b.ep = -1
+	for m in b.legal_moves():
 		if (m & 63) == s:
 			res.append(m)
 	return res
+
+
+func _clear_premove() -> void:
+	pm_from = -1
+	pm_to = -1
+	pm_promo = 0
+	board_view.premove_from = -1
+	board_view.premove_to = -1
+	board_view.queue_redraw()
+
+
+func _run_premove() -> void:
+	if pm_from < 0:
+		return
+	var m := ChessBoard.make_move_int(pm_from, pm_to, pm_promo)
+	_clear_premove()
+	if not game_active or board.turn != my_color:
+		return
+	for lm in board.legal_moves():
+		if lm == m:
+			_apply_move(m, false)
+			return
+
+
+func _on_options_pressed() -> void:
+	opts_panel.show()
 
 
 func _on_move_requested(from: int, to: int, promo: int) -> void:
 	if not game_active:
 		return
 	var m := ChessBoard.make_move_int(from, to, promo)
+	if _premove_allowed():
+		pm_from = from
+		pm_to = to
+		pm_promo = promo
+		board_view.premove_from = from
+		board_view.premove_to = to
+		board_view.queue_redraw()
+		return
 	for lm in board.legal_moves():
 		if lm == m:
 			_apply_move(m, false)
@@ -1581,7 +1671,10 @@ func _apply_move(m: int, remote: bool) -> void:
 	if reason != "" and mode != "online":
 		_end_by_rules(reason)
 	elif reason == "":
-		_maybe_cpu_move()
+		if pm_from >= 0 and board.turn == my_color:
+			_run_premove.call_deferred()
+		else:
+			_maybe_cpu_move()
 
 
 func _on_hint_pressed() -> void:
@@ -1617,6 +1710,7 @@ func _on_takeback_pressed() -> void:
 	board.load_fen(fens[keep])
 	game_id += 1
 	jobs.clear()
+	_clear_premove()
 	view_ply = keep
 	board_view.clear_hint()
 	_sfx("move")
@@ -1642,6 +1736,7 @@ func _finish(code: String, headline: String) -> void:
 	if not game_active:
 		return
 	game_active = false
+	_clear_premove()
 	result_code = code
 	result_label.text = headline
 	result_panel.show()
@@ -2133,7 +2228,7 @@ func _refresh_all(animate: bool) -> void:
 		if checks[view_ply - 1]:
 			chk = _king_square(snap, W if view_ply % 2 == 0 else B)
 	board_view.set_state(snap, lf, lt, chk, animate and view_ply == sans.size())
-	board_view.interactive = game_active and view_ply == sans.size() and (mode == "local" or board.turn == my_color)
+	board_view.interactive = game_active and view_ply == sans.size() and (mode == "local" or board.turn == my_color or _premove_allowed())
 	if view_ply > 0 and classes[view_ply - 1].has("cls"):
 		board_view.set_badge(classes[view_ply - 1]["cls"], lt)
 	else:
