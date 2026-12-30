@@ -120,6 +120,19 @@ func _process(delta: float) -> bool:
 			main.board_view.move_requested.connect(func(_f, _t, pr): got_promo[0] = pr)
 			main.board_view._attempt(48, 56)
 			check(got_promo[0] == 5, "auto-queen promotes to queen: " + str(got_promo[0]))
+			main.history_path = "user://h_test.json"
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(main.history_path))
+			main.names = ["A", "B"]
+			main._start_game("local", main.W, 0, 0)
+			for u in ["f2f3", "e7e5", "g2g4", "d8h4"]:
+				main._apply_move(main.board.move_from_uci(u), true)
+			var h := GameHistory.load_all(main.history_path)
+			check(h.size() == 1 and h[0]["result"] == "0-1", "finished game saved to history")
+			check(main.result_panel.visible and main.result_title.text != "", "result sheet shown")
+			main._show("games")
+			check(main.games_root.visible and main.nav_bar.visible and not main.result_panel.visible, "my games screen")
+			check(PgnImport.parse(h[0]["pgn"])["ok"], "saved PGN can be reviewed")
+			main._show("menu")
 			main.game_active = false
 			main.jobs.clear()
 			drain = true

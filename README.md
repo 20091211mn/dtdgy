@@ -60,5 +60,6 @@ Expect to fix a few small errors on first launch; `ChessBoard.perft()` can be us
 the rules engine (start position: depth 1 = 20, 2 = 400, 3 = 8902, 4 = 197281).
 
 ## Credits
+- Font: Cairo, SIL Open Font License (`assets/fonts/OFL.txt`).
 - Chess pieces: "cburnett" by Colin M.L. Burnett, GPLv2+ (via lichess-org/lila). See `assets/pieces/CREDITS.md`.
 - Move-classification badges are original artwork drawn for this project.

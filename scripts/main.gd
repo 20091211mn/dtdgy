@@ -4,9 +4,6 @@ extends Control
 
 const W := ChessBoard.WHITE
 const B := ChessBoard.BLACK
-const BG := Color("#302e2b")
-const PANEL := Color("#262522")
-const GREEN := Color("#81b64c")
 const TIME_CONTROLS := [
 	["1 + 0  Bullet", 60, 0], ["3 + 0  Blitz", 180, 0], ["3 + 2  Blitz", 180, 2],
 	["5 + 0  Blitz", 300, 0], ["10 + 0  Rapid", 600, 0], ["15 + 10  Rapid", 900, 10],
@@ -18,7 +15,7 @@ const SETTINGS := "user://settings.cfg"
 var board := ChessBoard.new()
 var mode := "local"          # "local", "cpu", "net" or "online"
 var cpu_level := 1
-var board_theme := "wood"
+var board_theme := "royal"
 const COUNTRIES := ["ly","sa","eg","ae","iq","sy","jo","ps","lb","kw","qa","bh","om","ye","sd","tn","dz","ma","tr","us","gb","fr","de","es","it","br","in","pk"]
 const COUNTRY_NAMES := {"ly":"Libya","sa":"Saudi Arabia","eg":"Egypt","ae":"UAE","iq":"Iraq","sy":"Syria","jo":"Jordan","ps":"Palestine","lb":"Lebanon","kw":"Kuwait","qa":"Qatar","bh":"Bahrain","om":"Oman","ye":"Yemen","sd":"Sudan","tn":"Tunisia","dz":"Algeria","ma":"Morocco","tr":"Turkey","us":"United States","gb":"United Kingdom","fr":"France","de":"Germany","es":"Spain","it":"Italy","br":"Brazil","in":"India","pk":"Pakistan"}
 const CPU_RATING := [600, 1100, 1600]
@@ -52,7 +49,7 @@ var photo_b64 := ""
 var photo_preview: TextureRect
 var photo_dlg: FileDialog
 var _tex_cache := {}
-var prof_panel: PanelContainer
+var prof_panel: Control
 var prof_av: TextureRect
 var prof_name: Label
 var prof_info: Label
@@ -65,12 +62,11 @@ var show_dots := true
 var pm_from := -1
 var pm_to := -1
 var pm_promo := 0
-var opts_panel: PanelContainer
+var opts_panel: Control
 var haptics_on := true
 var piece_set := ""
 const PIECE_SETS := [["", "Classic"], ["merida", "Merida"], ["chessnut", "Chessnut"], ["celtic", "Celtic"], ["spatial", "Spatial"]]
-var theme_opt: OptionButton
-var sound_chk: CheckButton
+var toggle_nodes := {}
 var online: OnlineClient
 var online_root: Control
 var online_status: Label
@@ -114,6 +110,20 @@ var player_name := "Player"
 
 # --- ui
 var menu_root: Control
+var games_root: Control
+var home_box: VBoxContainer
+var games_box: VBoxContainer
+var nav_bar: PanelContainer
+var nav_buttons := {}
+var bg_rect: TextureRect
+var bot_buttons: Array = []
+var result_title: Label
+var result_emblem: PanelContainer
+var result_icon: TextureRect
+var rating_note := ""
+var history_path := GameHistory.PATH
+var preview_board: BoardView
+const BOTS := [["Noor", "Beginner", 2], ["Sami", "Casual", 5], ["Idris", "Strong", 9]]
 var setup_root: Control
 var settings_root: Control
 var import_root: Control
@@ -149,7 +159,7 @@ var info_label: RichTextLabel
 var review_label: RichTextLabel
 var eval_graph: EvalGraph
 var compact := false
-var result_panel: PanelContainer
+var result_panel: Control
 var result_label: Label
 var rematch_btn: Button
 var name_edit: LineEdit
@@ -175,7 +185,9 @@ func _ready() -> void:
 	if cfg.load(SETTINGS) == OK:
 		player_name = str(cfg.get_value("main", "name", "Player"))
 		online_token = str(cfg.get_value("main", "online_token", ""))
-		board_theme = str(cfg.get_value("main", "board_theme", "wood"))
+		board_theme = str(cfg.get_value("main", "board_theme", "royal"))
+		if int(cfg.get_value("main", "ui_ver", 1)) < 2:
+			board_theme = "royal"
 		avatar_id = clampi(int(cfg.get_value("main", "avatar", 1)), 1, 12)
 		country = str(cfg.get_value("main", "country", ""))
 		for k in ["bullet", "blitz", "rapid"]:
@@ -194,12 +206,22 @@ func _ready() -> void:
 		I18n.set_language(I18n.default_language())
 	theme = UI.make_theme()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var bg := ColorRect.new()
-	bg.color = BG
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
+	var grad := Gradient.new()
+	grad.set_color(0, UI.BG_TOP)
+	grad.set_color(1, UI.BG)
+	grad.set_offset(1, 0.6)
+	var gt := GradientTexture2D.new()
+	gt.gradient = grad
+	gt.fill_from = Vector2(0, 0)
+	gt.fill_to = Vector2(0, 1)
+	bg_rect = TextureRect.new()
+	bg_rect.texture = gt
+	bg_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(bg_rect)
 	_build_sounds()
 	_build_menu()
+	_build_games()
 	_build_setup()
 	_build_settings()
 	_build_import()
@@ -207,6 +229,7 @@ func _ready() -> void:
 	_build_online()
 	_build_game()
 	_build_dialogs()
+	_build_nav()
 	online = OnlineClient.new()
 	online.token = online_token
 	if OnlineClient.saved_url != "":
@@ -221,7 +244,8 @@ func _ready() -> void:
 	Net.message.connect(_on_net_message)
 	Net.hosts_changed.connect(_refresh_lobby_hosts)
 	Net.connect_failed.connect(func(r): _toast(tr("Connection failed") + ": " + r))
-	_show("menu")
+	_show(str(Engine.get_meta("open_screen", "menu")))
+	Engine.remove_meta("open_screen")
 	_relayout()
 	AppInfo.mark_ok()
 
@@ -278,12 +302,31 @@ func _btn(text: String, cb: Callable, primary: bool = false) -> Button:
 
 func _show(which: String) -> void:
 	menu_root.visible = which == "menu"
+	games_root.visible = which == "games"
 	setup_root.visible = which == "setup"
 	settings_root.visible = which == "settings"
 	import_root.visible = which == "import"
 	lobby_root.visible = which == "lobby"
 	online_root.visible = which == "online"
 	game_root.visible = which == "game"
+	if nav_bar:
+		nav_bar.visible = which in ["menu", "games", "settings"]
+		for k in nav_buttons:
+			var on: bool = k == which
+			var b: Button = nav_buttons[k]
+			for n in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "font_color", "font_hover_color", "font_pressed_color"]:
+				b.add_theme_color_override(n, UI.GOLD if on else UI.MUTED)
+	if which == "menu":
+		_refresh_home()
+	elif which == "games":
+		_refresh_games()
+	if which != "game":
+		if result_panel:
+			result_panel.hide()
+		if opts_panel:
+			opts_panel.hide()
+		if prof_panel:
+			prof_panel.hide()
 
 
 func _toast(text: String) -> void:
@@ -309,6 +352,7 @@ func _save_settings() -> void:
 	cfg.set_value("main", "lang", I18n.language)
 	cfg.set_value("main", "online_token", online_token)
 	cfg.set_value("main", "board_theme", board_theme)
+	cfg.set_value("main", "ui_ver", 2)
 	cfg.set_value("main", "avatar", avatar_id)
 	cfg.set_value("main", "country", country)
 	for k in ["bullet", "blitz", "rapid"]:
@@ -341,21 +385,19 @@ func _screen_shell(title_text: String, back: Callable) -> Dictionary:
 	var col := VBoxContainer.new()
 	col.custom_minimum_size = Vector2(440, 0)
 	col.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	col.add_theme_constant_override("separation", 16)
+	col.add_theme_constant_override("separation", 14)
 	holder.add_child(col)
 	var title: Label = null
 	if back.is_valid():
 		var hb := HBoxContainer.new()
-		hb.add_theme_constant_override("separation", 8)
+		hb.add_theme_constant_override("separation", 12)
 		var bk := Button.new()
-		bk.theme_type_variation = "Ghost"
-		bk.icon = UI.icon("left")
+		bk.icon = UI.icon("right" if I18n.language == "ar" else "left")
 		bk.custom_minimum_size = Vector2(52, 52)
+		bk.add_theme_constant_override("icon_max_width", 22)
 		bk.pressed.connect(back)
 		hb.add_child(bk)
-		title = Label.new()
-		title.text = title_text
-		title.add_theme_font_size_override("font_size", 30)
+		title = UI.label(title_text, 27, UI.TEXT, 800)
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hb.add_child(title)
 		col.add_child(hb)
@@ -432,11 +474,59 @@ func _pick_photo() -> void:
 
 
 func _section(text: String) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", 18)
-	l.add_theme_color_override("font_color", UI.MUTED)
-	return l
+	return UI.label(text, 17, UI.MUTED, 800)
+
+
+## Card with a small gold heading; returns the box to fill.
+func _group(parent: Control, heading: String) -> VBoxContainer:
+	var pc := UI.card()
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 12)
+	pc.add_child(v)
+	if heading != "":
+		v.add_child(UI.label(tr(heading), 17, UI.GOLD, 800))
+	parent.add_child(pc)
+	return v
+
+
+func _avatar_texture() -> Texture2D:
+	var t := _tex_from_b64(photo_b64)
+	return t if t else load("res://assets/avatars/a%d.png" % avatar_id)
+
+
+## Square picture in a rounded frame.
+func _framed(tex: Texture2D, px: int, ring := UI.GOLD) -> PanelContainer:
+	var pc := PanelContainer.new()
+	var st := UI.box(Color(ring, 0.18), 18, 3, 3)
+	st.set_border_width_all(2)
+	st.border_color = ring
+	pc.add_theme_stylebox_override("panel", st)
+	var r := UI.texture_rect(tex, px)
+	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	pc.add_child(r)
+	pc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return pc
+
+
+## A tappable card row: icon badge, title, subtitle and a chevron.
+func _nav_row(icon_name: String, color: Color, title: String, sub: String, cb: Callable) -> PanelContainer:
+	var pc := UI.card(UI.SURFACE, 14, 10)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 14)
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pc.add_child(h)
+	h.add_child(UI.icon_badge(icon_name, color))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", -4)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(UI.label(tr(title), 20, UI.TEXT, 800))
+	v.add_child(UI.label(tr(sub), 15, UI.MUTED))
+	h.add_child(v)
+	h.add_child(UI.icon_rect("left" if I18n.language == "ar" else "right", 16, UI.MUTED))
+	return UI.tappable(pc, cb)
 
 
 func _hidden_opt(items: Array, selected: int) -> OptionButton:
@@ -476,65 +566,265 @@ func _chip_row(labels: Array, selected: int, on_pick: Callable, columns: int, ic
 func _build_menu() -> void:
 	var sh := _screen_shell("", Callable())
 	menu_root = sh["root"]
-	var v: VBoxContainer = sh["col"]
-	v.add_theme_constant_override("separation", 18)
+	home_box = sh["col"]
+	_refresh_home()
 
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 12)
-	var logo := TextureRect.new()
-	logo.texture = load("res://assets/pieces/wn.png")
-	logo.custom_minimum_size = Vector2(52, 52)
-	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	hb.add_child(logo)
-	var title := Label.new()
-	title.text = "Chess"
-	title.add_theme_font_size_override("font_size", 40)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hb.add_child(title)
-	var gear := Button.new()
-	gear.theme_type_variation = "Ghost"
-	gear.icon = UI.icon("settings")
-	gear.custom_minimum_size = Vector2(56, 56)
-	gear.pressed.connect(func(): _show("settings"))
-	hb.add_child(gear)
-	v.add_child(hb)
 
-	var play := _btn("Play online", _open_online, true)
-	play.icon = UI.icon("bolt")
-	play.custom_minimum_size = Vector2(0, 84)
-	play.add_theme_constant_override("icon_max_width", 34)
-	v.add_child(play)
+func _refresh_home() -> void:
+	if home_box == null:
+		return
+	for c in home_box.get_children():
+		home_box.remove_child(c)
+		c.queue_free()
+	var v := home_box
 
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 14)
-	grid.add_theme_constant_override("v_separation", 14)
-	for t in [["Vs computer", "computer", "cpu"], ["Pass & play", "people", "local"], ["LAN", "wifi", "lan"], ["Bluetooth", "bluetooth", "bt"]]:
-		var tile := Button.new()
-		tile.theme_type_variation = "Tile"
-		tile.text = t[0]
-		tile.icon = UI.icon(t[1])
-		tile.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		tile.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		tile.expand_icon = false
-		tile.custom_minimum_size = Vector2(0, 132)
-		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var mode_id: String = t[2]
-		tile.pressed.connect(func(): _open_setup(mode_id))
-		grid.add_child(tile)
-	v.add_child(grid)
+	# profile header
+	var prof := UI.card(Color("#1b2338"), 14, 12, 22)
+	var pv := VBoxContainer.new()
+	pv.add_theme_constant_override("separation", 10)
+	pv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	prof.add_child(pv)
+	var ph := HBoxContainer.new()
+	ph.add_theme_constant_override("separation", 14)
+	ph.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pv.add_child(ph)
+	ph.add_child(_framed(_avatar_texture(), 60))
+	var nv := VBoxContainer.new()
+	nv.add_theme_constant_override("separation", -4)
+	nv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nv.alignment = BoxContainer.ALIGNMENT_CENTER
+	nv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nv.add_child(UI.label(player_name, 23, UI.TEXT, 800))
+	var sub := HBoxContainer.new()
+	sub.add_theme_constant_override("separation", 6)
+	sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if country != "" and ResourceLoader.exists("res://assets/flags/%s.png" % country):
+		var fl := UI.texture_rect(load("res://assets/flags/%s.png" % country), 24)
+		sub.add_child(fl)
+		sub.add_child(UI.label(tr(COUNTRY_NAMES[country]), 15, UI.MUTED))
+	else:
+		sub.add_child(UI.label(tr("Tap to edit your profile"), 15, UI.MUTED))
+	nv.add_child(sub)
+	ph.add_child(nv)
+	ph.add_child(UI.icon_rect("settings", 24, UI.MUTED))
+	var rr := HBoxContainer.new()
+	rr.add_theme_constant_override("separation", 8)
+	rr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for k in [["bullet", "Bullet", UI.ORANGE], ["blitz", "Blitz", UI.GOLD], ["rapid", "Rapid", UI.GREEN]]:
+		var pill := PanelContainer.new()
+		pill.add_theme_stylebox_override("panel", UI.box(Color(0, 0, 0, 0.22), 14, 8, 4))
+		pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var ph2 := HBoxContainer.new()
+		ph2.alignment = BoxContainer.ALIGNMENT_CENTER
+		ph2.add_theme_constant_override("separation", 8)
+		ph2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ph2.add_child(UI.icon_rect(k[0], 20, k[2]))
+		var pv2 := VBoxContainer.new()
+		pv2.add_theme_constant_override("separation", -8)
+		pv2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pv2.add_child(UI.label(str(local_ratings[k[0]]), 19, UI.TEXT, 800))
+		pv2.add_child(UI.label(tr(k[1]), 12, UI.MUTED))
+		ph2.add_child(pv2)
+		pill.add_child(ph2)
+		rr.add_child(pill)
+	pv.add_child(rr)
+	v.add_child(UI.tappable(prof, func(): _show("settings")))
 
-	var rv := _btn("Game review", func(): _show("import"))
-	rv.icon = UI.icon("search")
-	rv.custom_minimum_size = Vector2(0, 64)
-	v.add_child(rv)
+	# hero: play online
+	var hero := PanelContainer.new()
+	hero.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	hero.custom_minimum_size = Vector2(0, 150)
+	var art := Widgets.Hero.new()
+	art.art = load(BoardView.piece_path(piece_set, "wn"))
+	art.mirrored = I18n.language == "ar"
+	hero.add_child(art)
+	var hm := MarginContainer.new()
+	_set_margins(hm, 22, 18, 22, 18)
+	hm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var hv := VBoxContainer.new()
+	hv.alignment = BoxContainer.ALIGNMENT_CENTER
+	hv.add_theme_constant_override("separation", -4)
+	hv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hv.add_child(UI.label(tr("Play online"), 31, UI.INK, 900))
+	hv.add_child(UI.label(tr("Rated games against real players"), 15, Color(UI.INK, 0.8), 700))
+	var go := PanelContainer.new()
+	go.add_theme_stylebox_override("panel", UI.box(UI.INK, 14, 20, 4))
+	go.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	go.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	go.add_child(UI.label(tr("Play now"), 17, UI.GOLD, 800))
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 12)
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hv.add_child(gap)
+	hv.add_child(go)
+	hm.add_child(hv)
+	hero.add_child(hm)
+	v.add_child(UI.tappable(hero, _open_online))
 
-	var ver := Label.new()
-	ver.text = "Build %d" % AppInfo.current_build()
+	# quick games against the computer
+	v.add_child(_section(tr("Quick game vs computer")))
+	var qr := HBoxContainer.new()
+	qr.add_theme_constant_override("separation", 10)
+	for q in [["1 + 0", "Bullet", "bullet", UI.ORANGE, 0], ["5 + 0", "Blitz", "blitz", UI.GOLD, 3], ["10 + 0", "Rapid", "rapid", UI.GREEN, 4]]:
+		var qc := UI.card(UI.SURFACE, 8, 10)
+		qc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var qv := VBoxContainer.new()
+		qv.add_theme_constant_override("separation", -4)
+		qv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var qi := UI.icon_rect(q[2], 28, q[3])
+		qi.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		qv.add_child(qi)
+		for part in [[q[0], 20, UI.TEXT, 800], [tr(q[1]), 13, UI.MUTED, 600]]:
+			var l := UI.label(part[0], part[1], part[2], part[3])
+			if part[0] == q[0]:
+				l.text_direction = Control.TEXT_DIRECTION_LTR
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			qv.add_child(l)
+		qc.add_child(qv)
+		var idx: int = q[4]
+		qr.add_child(UI.tappable(qc, func():
+			time_opt.select(idx)
+			color_opt.select(2)
+			_start_cpu()))
+	v.add_child(qr)
+
+	v.add_child(_section(tr("Ways to play")))
+	v.add_child(_nav_row("computer", UI.BLUE, "Vs computer", "Choose your opponent, side and time", func(): _open_setup("cpu")))
+	v.add_child(_nav_row("people", UI.ORANGE, "Pass & play", "Two players on this phone", func(): _open_setup("local")))
+	v.add_child(_nav_row("wifi", UI.TEAL, "LAN", "Play or watch on the same Wi-Fi", func(): _open_setup("lan")))
+	v.add_child(_nav_row("bluetooth", UI.PURPLE, "Bluetooth", "Play nearby without internet", func(): _open_setup("bt")))
+	v.add_child(_nav_row("search", UI.GREEN, "Game review", "Analyse a chess.com game or PGN", func(): _show("import")))
+
+	var ver := UI.label("Build %d" % AppInfo.current_build(), 13, Color(1, 1, 1, 0.28))
 	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ver.add_theme_color_override("font_color", Color(1, 1, 1, 0.35))
 	v.add_child(ver)
+
+
+func _build_nav() -> void:
+	nav_bar = PanelContainer.new()
+	var st := UI.panel(Color("#141a2b"), 24, 8, 4, UI.LINE, 14)
+	nav_bar.add_theme_stylebox_override("panel", st)
+	nav_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	nav_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	nav_bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	nav_bar.custom_minimum_size = Vector2(440, 0)
+	var h := HBoxContainer.new()
+	nav_bar.add_child(h)
+	for it in [["menu", "home", "Home"], ["games", "trophy", "My games"], ["settings", "settings", "Settings"]]:
+		var b := Button.new()
+		b.theme_type_variation = "Bar"
+		b.icon = UI.icon(it[1])
+		b.text = tr(it[2])
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 62)
+		var id: String = it[0]
+		b.pressed.connect(func(): _show(id))
+		h.add_child(b)
+		nav_buttons[id] = b
+	add_child(nav_bar)
+	move_child(nav_bar, toast_label.get_index())
+
+
+func _build_games() -> void:
+	var sh := _screen_shell("", Callable())
+	games_root = sh["root"]
+	games_box = sh["col"]
+	games_root.visible = false
+
+
+func _refresh_games() -> void:
+	if games_box == null:
+		return
+	for c in games_box.get_children():
+		games_box.remove_child(c)
+		c.queue_free()
+	var all := GameHistory.load_all(history_path)
+	var st := GameHistory.stats(all)
+	games_box.add_child(UI.label(tr("My games"), 28, UI.TEXT, 800))
+
+	var sum := _group(games_box, "")
+	var nums := HBoxContainer.new()
+	for it in [["Wins", st["win"], UI.GREEN], ["Draws", st["draw"], UI.MUTED], ["Losses", st["loss"], UI.RED]]:
+		var c := VBoxContainer.new()
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c.add_theme_constant_override("separation", -8)
+		for part in [[str(it[1]), 30, it[2], 900], [tr(it[0]), 14, UI.MUTED, 600]]:
+			var l := UI.label(part[0], part[1], part[2], part[3])
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			c.add_child(l)
+		nums.add_child(c)
+	sum.add_child(nums)
+	var bar := Widgets.RecordBar.new()
+	bar.win = st["win"]
+	bar.draw_n = st["draw"]
+	bar.loss = st["loss"]
+	sum.add_child(bar)
+
+	for cat in ["rapid", "blitz", "bullet"]:
+		var vals: Array = []
+		for e in all:
+			if str(e.get("mode", "")) == "cpu" and str(e.get("cat", "")) == cat and e.has("rating"):
+				vals.push_front(int(e["rating"]))
+		if vals.size() >= 2:
+			var g := _group(games_box, "")
+			g.add_child(UI.label("%s %s: %d" % [tr(cat.capitalize()), tr("rating"), vals[-1]], 17, UI.GOLD, 800))
+			var chart := Widgets.RatingChart.new()
+			chart.values = vals.slice(-30)
+			g.add_child(chart)
+			break
+
+	if all.is_empty():
+		var empty := _group(games_box, "")
+		var l := UI.label(tr("No games yet. Your finished games will appear here for review."), 17, UI.MUTED)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty.add_child(l)
+		return
+	games_box.add_child(_section(tr("Recent games - tap to review")))
+	var mode_info := {"cpu": ["computer", UI.BLUE], "local": ["people", UI.ORANGE], "net": ["wifi", UI.TEAL], "online": ["bolt", UI.GOLD]}
+	for e in all.slice(0, 30):
+		var mi: Array = mode_info.get(str(e.get("mode", "")), ["computer", UI.MUTED])
+		var pc := UI.card(UI.SURFACE, 12, 8)
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 12)
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pc.add_child(h)
+		h.add_child(UI.icon_badge(mi[0], mi[1], 48))
+		var nv := VBoxContainer.new()
+		nv.add_theme_constant_override("separation", -6)
+		nv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var who := UI.label("%s - %s" % [e.get("white", "?"), e.get("black", "?")], 17, UI.TEXT, 800)
+		who.clip_text = true
+		who.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		nv.add_child(who)
+		nv.add_child(UI.label("%s  ·  %d %s" % [e.get("date", ""), ceili(int(e.get("plies", 0)) / 2.0), tr("moves")], 14, UI.MUTED))
+		h.add_child(nv)
+		var o := GameHistory.outcome(e)
+		var tag := PanelContainer.new()
+		var tc: Color = {"win": UI.GREEN, "loss": UI.RED}.get(o, UI.MUTED)
+		tag.add_theme_stylebox_override("panel", UI.box(Color(tc, 0.16), 10, 10, 2))
+		tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var res := str(e.get("result", "*"))
+		tag.add_child(UI.label(tr({"win": "Won", "loss": "Lost", "draw": "Draw"}[o]) if o != "" else res, 14, tc, 800))
+		h.add_child(tag)
+		var pgn := str(e.get("pgn", ""))
+		games_box.add_child(UI.tappable(pc, func(): _load_pgn(pgn)))
+
+
+func _record_game(code: String) -> void:
+	if not mode in ["local", "cpu", "net", "online"] or sans.size() < 2 or code == "*":
+		return
+	var cat := time_category(base_s, inc_s)
+	var e := {"date": Time.get_date_string_from_system(), "mode": mode, "white": names[0], "black": names[1],
+		"me": 0 if mode == "local" else my_color, "result": code, "pgn": _pgn(), "plies": sans.size(), "cat": cat}
+	if mode == "cpu":
+		e["rating"] = local_ratings[cat]
+	GameHistory.add(e, history_path)
 
 
 func _build_setup() -> void:
@@ -549,8 +839,37 @@ func _build_setup() -> void:
 
 	var lv := VBoxContainer.new()
 	lv.add_theme_constant_override("separation", 8)
-	lv.add_child(_section(tr("Level")))
-	lv.add_child(_chip_row(["Beginner", "Casual", "Strong"], 1, func(i): level_opt.select(i); _refresh_setup_preview(), 3))
+	lv.add_child(_section(tr("Choose your opponent")))
+	var bots := HBoxContainer.new()
+	bots.add_theme_constant_override("separation", 10)
+	var bgrp := ButtonGroup.new()
+	bot_buttons = []
+	for i in BOTS.size():
+		var bt := Button.new()
+		bt.theme_type_variation = "Tile"
+		bt.toggle_mode = true
+		bt.button_group = bgrp
+		bt.button_pressed = i == 1
+		bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bt.custom_minimum_size = Vector2(0, 156)
+		var bv := VBoxContainer.new()
+		bv.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		bv.alignment = BoxContainer.ALIGNMENT_CENTER
+		bv.add_theme_constant_override("separation", -4)
+		bv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var av := UI.texture_rect(load("res://assets/avatars/a%d.png" % BOTS[i][2]), 62)
+		av.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		bv.add_child(av)
+		for part in [[BOTS[i][0], 19, UI.TEXT, 800], [tr(BOTS[i][1]), 13, UI.MUTED, 600], [str(CPU_RATING[i]), 15, UI.GOLD, 800]]:
+			var l := UI.label(part[0], part[1], part[2], part[3])
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			bv.add_child(l)
+		bt.add_child(bv)
+		var bi := i
+		bt.pressed.connect(func(): level_opt.select(bi); _refresh_setup_preview())
+		bots.add_child(bt)
+		bot_buttons.append(bt)
+	lv.add_child(bots)
 	setup_level_box = lv
 	col.add_child(lv)
 
@@ -566,8 +885,12 @@ func _build_setup() -> void:
 	tm.add_child(_section(tr("Time")))
 	var labels: Array = []
 	for tc in TIME_CONTROLS:
-		labels.append("∞" if tc[1] == 0 else str(tc[0]).split("  ")[0])
-	tm.add_child(_chip_row(labels, 4, func(i): time_opt.select(i); _refresh_setup_preview(), 4))
+		var tp := str(tc[0]).split("  ")
+		labels.append("∞" if tc[1] == 0 else "%s\n%s" % [tp[0], tr(tp[1])])
+	var tgrid := _chip_row(labels, 4, func(i): time_opt.select(i); _refresh_setup_preview(), 4)
+	for chip in tgrid.get_children():
+		(chip as Button).text_direction = Control.TEXT_DIRECTION_LTR
+	tm.add_child(tgrid)
 	col.add_child(tm)
 	setup_preview = Label.new()
 	setup_preview.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -606,11 +929,12 @@ func _open_setup(m: String) -> void:
 
 
 func _build_settings() -> void:
-	var sh := _screen_shell(tr("Settings"), func(): _show("menu"))
+	var sh := _screen_shell("", Callable())
 	settings_root = sh["root"]
 	var v: VBoxContainer = sh["col"]
-	sh["title"].text = "Settings"
-	v.add_child(_section(tr("Your name")))
+	v.add_child(UI.label(tr("Settings"), 28, UI.TEXT, 800))
+	var pg := _group(v, "Profile")
+	pg.add_child(_section(tr("Your name")))
 	name_edit = LineEdit.new()
 	name_edit.placeholder_text = "Your name"
 	name_edit.text = player_name
@@ -618,9 +942,22 @@ func _build_settings() -> void:
 	name_edit.text_changed.connect(func(t):
 		player_name = t if t.strip_edges() != "" else "Player"
 		_save_settings())
-	v.add_child(name_edit)
+	pg.add_child(name_edit)
 
-	v.add_child(_section(tr("Avatar")))
+	pg.add_child(_section(tr("Profile photo")))
+	var prow := HBoxContainer.new()
+	prow.add_theme_constant_override("separation", 12)
+	photo_preview = UI.texture_rect(_avatar_texture(), 64)
+	photo_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	prow.add_child(photo_preview)
+	var pbtn := _btn(tr("Upload photo"), _pick_photo)
+	pbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prow.add_child(pbtn)
+	var rbtn := _btn(tr("Remove"), _remove_photo)
+	prow.add_child(rbtn)
+	pg.add_child(prow)
+
+	pg.add_child(_section(tr("Avatar")))
 	var agrid := GridContainer.new()
 	agrid.columns = 6
 	agrid.add_theme_constant_override("h_separation", 8)
@@ -634,36 +971,21 @@ func _build_settings() -> void:
 		ab.button_pressed = i == avatar_id
 		ab.icon = load("res://assets/avatars/a%d.png" % i)
 		ab.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		ab.add_theme_constant_override("icon_max_width", 48)
+		ab.expand_icon = true
 		ab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		ab.custom_minimum_size = Vector2(0, 62)
+		ab.custom_minimum_size = Vector2(0, 60)
 		for cn in ["icon_normal_color", "icon_pressed_color", "icon_hover_color", "icon_hover_pressed_color"]:
 			ab.add_theme_color_override(cn, Color.WHITE)
+		ab.add_theme_constant_override("icon_max_width", 44)
 		var aid := i
 		ab.pressed.connect(func():
 			avatar_id = aid
 			_after_photo_change()
 			_save_settings())
 		agrid.add_child(ab)
-	v.add_child(agrid)
-	v.add_child(_section(tr("Profile photo")))
-	var prow := HBoxContainer.new()
-	prow.add_theme_constant_override("separation", 12)
-	photo_preview = TextureRect.new()
-	photo_preview.custom_minimum_size = Vector2(64, 64)
-	photo_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	photo_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	var pt := _tex_from_b64(photo_b64)
-	photo_preview.texture = pt if pt else load("res://assets/avatars/a%d.png" % avatar_id)
-	prow.add_child(photo_preview)
-	var pbtn := _btn(tr("Upload photo"), _pick_photo)
-	pbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	prow.add_child(pbtn)
-	var rbtn := _btn(tr("Remove"), _remove_photo)
-	prow.add_child(rbtn)
-	v.add_child(prow)
+	pg.add_child(agrid)
 
-	v.add_child(_section(tr("Country")))
+	pg.add_child(_section(tr("Country")))
 	var copt := OptionButton.new()
 	copt.add_item(tr("None"), 0)
 	var csel := 0
@@ -673,55 +995,63 @@ func _build_settings() -> void:
 		if cc == country:
 			csel = ci + 1
 	copt.select(csel)
+	copt.custom_minimum_size = Vector2(0, 52)
 	copt.item_selected.connect(func(idx):
 		country = "" if idx == 0 else COUNTRIES[idx - 1]
 		_refresh_cards()
 		_save_settings()
 		if online.is_open():
 			online.send({"t": "profile", "avatar": avatar_id, "country": country, "photo": photo_b64}))
-	v.add_child(copt)
+	pg.add_child(copt)
 
-	v.add_child(_section(tr("Board")))
-	var keys: Array = BoardView.THEMES.keys()
+	var ap := _group(v, "Board and pieces")
+	preview_board = BoardView.new()
+	preview_board.custom_minimum_size = Vector2(240, 240)
+	preview_board.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	preview_board.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview_board.set_theme_name(board_theme)
+	preview_board.piece_set = piece_set
+	preview_board.set_state(ChessBoard.new().sq.duplicate(), 12, 28, -1)
+	ap.add_child(preview_board)
+
 	var grid := GridContainer.new()
 	grid.columns = 5
 	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
 	var grp := ButtonGroup.new()
-	for k in keys:
+	for k in BoardView.THEMES.keys():
 		var b := Button.new()
 		b.theme_type_variation = "Chip"
 		b.toggle_mode = true
 		b.button_group = grp
 		b.button_pressed = k == board_theme
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 72)
-		var img := Image.create(48, 48, false, Image.FORMAT_RGBA8)
+		b.custom_minimum_size = Vector2(0, 60)
+		var img := Image.create(40, 40, false, Image.FORMAT_RGBA8)
 		var lc := Color(BoardView.THEMES[k][0])
 		var dc := Color(BoardView.THEMES[k][1])
-		img.fill_rect(Rect2i(0, 0, 24, 24), lc)
-		img.fill_rect(Rect2i(24, 24, 24, 24), lc)
-		img.fill_rect(Rect2i(24, 0, 24, 24), dc)
-		img.fill_rect(Rect2i(0, 24, 24, 24), dc)
+		img.fill_rect(Rect2i(0, 0, 20, 20), lc)
+		img.fill_rect(Rect2i(20, 20, 20, 20), lc)
+		img.fill_rect(Rect2i(20, 0, 20, 20), dc)
+		img.fill_rect(Rect2i(0, 20, 20, 20), dc)
 		b.icon = ImageTexture.create_from_image(img)
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		b.add_theme_constant_override("icon_max_width", 48)
-		b.add_theme_color_override("icon_normal_color", Color.WHITE)
-		b.add_theme_color_override("icon_pressed_color", Color.WHITE)
-		b.add_theme_color_override("icon_hover_color", Color.WHITE)
-		b.add_theme_color_override("icon_hover_pressed_color", Color.WHITE)
+		b.add_theme_constant_override("icon_max_width", 40)
+		for cn in ["icon_normal_color", "icon_pressed_color", "icon_hover_color", "icon_hover_pressed_color"]:
+			b.add_theme_color_override(cn, Color.WHITE)
 		var key: String = k
 		b.pressed.connect(func():
 			board_theme = key
+			preview_board.set_theme_name(key)
 			if board_view != null:
 				board_view.set_theme_name(key)
 			_save_settings())
 		grid.add_child(b)
-	v.add_child(grid)
+	ap.add_child(grid)
 
-	v.add_child(_section(tr("Pieces")))
 	var pgrid := GridContainer.new()
 	pgrid.columns = 5
-	pgrid.add_theme_constant_override("h_separation", 8)
+	pgrid.add_theme_constant_override("h_separation", 10)
 	var pgrp := ButtonGroup.new()
 	for ps in PIECE_SETS:
 		var pb := Button.new()
@@ -731,57 +1061,68 @@ func _build_settings() -> void:
 		pb.button_pressed = ps[0] == piece_set
 		pb.icon = load(BoardView.piece_path(ps[0], "wn"))
 		pb.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		pb.add_theme_constant_override("icon_max_width", 52)
+		pb.add_theme_constant_override("icon_max_width", 48)
 		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pb.custom_minimum_size = Vector2(0, 68)
+		pb.custom_minimum_size = Vector2(0, 66)
 		for cn in ["icon_normal_color", "icon_pressed_color", "icon_hover_color", "icon_hover_pressed_color"]:
 			pb.add_theme_color_override(cn, Color.WHITE)
 		var pname: String = ps[0]
 		pb.pressed.connect(func():
 			piece_set = pname
+			preview_board.set_piece_set(pname)
 			if board_view != null:
 				board_view.set_piece_set(pname)
 			_refresh_cards()
 			_save_settings())
 		pgrid.add_child(pb)
-	v.add_child(pgrid)
+	ap.add_child(pgrid)
 
-	var hrow := PanelContainer.new()
-	var hh := HBoxContainer.new()
-	var hl := Label.new()
-	hl.text = "Vibration"
-	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hh.add_child(hl)
-	var hchk := CheckButton.new()
-	hchk.button_pressed = haptics_on
-	hchk.toggled.connect(func(on):
-		haptics_on = on
-		_save_settings())
-	hh.add_child(hchk)
-	hrow.add_child(hh)
-	v.add_child(hrow)
+	var gp := _group(v, "Gameplay")
+	_add_toggles(gp, false)
 
-	var row := PanelContainer.new()
-	var rh := HBoxContainer.new()
-	var rl := Label.new()
-	rl.text = "Sound"
-	rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rh.add_child(rl)
-	sound_chk = CheckButton.new()
-	sound_chk.button_pressed = sound_on
-	sound_chk.toggled.connect(func(on):
-		sound_on = on
-		_save_settings())
-	rh.add_child(sound_chk)
-	row.add_child(rh)
-	v.add_child(row)
-
+	var gen := _group(v, "General")
 	var lang := _btn("English / العربية", _toggle_language)
 	lang.icon = UI.icon("globe")
-	v.add_child(lang)
+	gen.add_child(lang)
 	var upd := _btn("Check for updates", _manual_update)
 	upd.icon = UI.icon("refresh")
-	v.add_child(upd)
+	gen.add_child(upd)
+
+
+## The same switches appear in Settings and in the in-game Options sheet.
+func _add_toggles(parent: Control, in_game: bool) -> void:
+	var toggles := [
+		["premove", "Premoves", func(on): premove_on = on; _clear_premove(); _refresh_all(false)],
+		["auto_queen", "Auto-queen", func(on): auto_queen = on; board_view.auto_queen = on],
+		["dots", "Show legal moves", func(on): show_dots = on; board_view.show_dots = on; board_view.queue_redraw()],
+		["sound", "Sound", func(on): sound_on = on],
+		["haptics", "Vibration", func(on): haptics_on = on],
+	]
+	for tg in toggles:
+		var key: String = tg[0]
+		var apply: Callable = tg[2]
+		var cb := CheckButton.new()
+		cb.text = tr(tg[1])
+		cb.custom_minimum_size = Vector2(0, 46)
+		cb.button_pressed = _toggle_value(key)
+		cb.toggled.connect(func(on):
+			apply.call(on)
+			_save_settings()
+			for other in toggle_nodes.get(key, []):
+				other.set_pressed_no_signal(on))
+		if not toggle_nodes.has(key):
+			toggle_nodes[key] = []
+		toggle_nodes[key].append(cb)
+		parent.add_child(cb)
+
+
+func _toggle_value(key: String) -> bool:
+	match key:
+		"premove": return premove_on
+		"auto_queen": return auto_queen
+		"dots": return show_dots
+		"sound": return sound_on
+	return haptics_on
 
 
 func _manual_update() -> void:
@@ -792,7 +1133,10 @@ func _manual_update() -> void:
 func _toggle_language() -> void:
 	I18n.set_language("ar" if I18n.language == "en" else "en")
 	_save_settings()
-	_refresh_all(false)
+	# screens are built once with translated text, so rebuild the scene
+	if get_tree().current_scene == self:
+		Engine.set_meta("open_screen", "settings")
+		get_tree().reload_current_scene()
 
 
 func _selected_time() -> Array:
@@ -1334,29 +1678,27 @@ func _try_rematch() -> void:
 
 func _make_card() -> Dictionary:
 	var pc := PanelContainer.new()
-	pc.add_theme_stylebox_override("panel", UI.box(Color.TRANSPARENT, 0, 14, 6))
+	pc.add_theme_stylebox_override("panel", _card_style(false))
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 12)
 	pc.add_child(h)
 	var av := PanelContainer.new()
-	av.add_theme_stylebox_override("panel", UI.box(UI.RAISED, 10, 8, 8))
+	av.add_theme_stylebox_override("panel", UI.box(UI.RAISED, 12, 9, 9))
+	av.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var avi := UI.icon_rect("person", 26, UI.MUTED)
 	av.add_child(avi)
 	h.add_child(av)
 	var nbox := VBoxContainer.new()
 	nbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	nbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	nbox.add_theme_constant_override("separation", 0)
+	nbox.add_theme_constant_override("separation", -2)
 	h.add_child(nbox)
 	var nrow := HBoxContainer.new()
 	nrow.add_theme_constant_override("separation", 8)
 	nbox.add_child(nrow)
-	var nm := Label.new()
-	nm.add_theme_font_size_override("font_size", 20)
+	var nm := UI.label("", 19, UI.TEXT, 800)
 	nrow.add_child(nm)
-	var rt := Label.new()
-	rt.add_theme_font_size_override("font_size", 16)
-	rt.add_theme_color_override("font_color", UI.MUTED)
+	var rt := UI.label("", 15, UI.MUTED)
 	nrow.add_child(rt)
 	var flag := TextureRect.new()
 	flag.custom_minimum_size = Vector2(24, 16)
@@ -1367,22 +1709,25 @@ func _make_card() -> Dictionary:
 	nrow.add_child(flag)
 	var capbox := HBoxContainer.new()
 	capbox.add_theme_constant_override("separation", -6)
-	capbox.custom_minimum_size = Vector2(0, 22)
+	capbox.custom_minimum_size = Vector2(0, 20)
 	capbox.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	nbox.add_child(capbox)
-	var capn := Label.new()
-	capn.add_theme_font_size_override("font_size", 16)
-	capn.add_theme_color_override("font_color", UI.MUTED)
+	var capn := UI.label("", 14, UI.MUTED)
 	capn.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	capbox.add_child(capn)
 	var cp := PanelContainer.new()
-	cp.custom_minimum_size = Vector2(120, 0)
+	cp.custom_minimum_size = Vector2(122, 0)
+	cp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h.add_child(cp)
-	var ck := Label.new()
-	ck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	ck.add_theme_font_size_override("font_size", 26)
+	var ck := UI.label("", 26, UI.TEXT, 800)
+	ck.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	cp.add_child(ck)
 	return {"panel": pc, "name": nm, "clock": ck, "clock_panel": cp, "cap": capbox, "capn": capn, "avatar": avi, "rating": rt, "flag": flag, "avpanel": av}
+
+
+func _card_style(active: bool) -> StyleBoxFlat:
+	var st := UI.panel(Color("#202a43") if active else UI.SURFACE, 16, 10, 5, Color(UI.GOLD, 0.55) if active else UI.LINE, 0)
+	return st
 
 
 func _build_game() -> void:
@@ -1410,7 +1755,7 @@ func _build_game() -> void:
 	move_strip.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	move_strip.text_direction = Control.TEXT_DIRECTION_LTR
 	move_strip.add_theme_font_size_override("normal_font_size", 18)
-	move_strip.add_theme_stylebox_override("normal", UI.box(UI.SURFACE, 0, 12, 8))
+	move_strip.add_theme_stylebox_override("normal", UI.box(Color(0, 0, 0, 0.22), 12, 12, 4))
 	move_strip.meta_underlined = false
 	move_strip.meta_clicked.connect(func(meta): _goto(int(str(meta))))
 	board_col.add_child(move_strip)
@@ -1492,9 +1837,12 @@ func _build_game() -> void:
 	info_label.add_theme_stylebox_override("normal", UI.box(UI.SURFACE, 14, 16, 14))
 	rv_box.add_child(info_label)
 
+	var dock := PanelContainer.new()
+	dock.add_theme_stylebox_override("panel", UI.panel(Color("#141a2b"), 20, 6, 2, UI.LINE, 10))
+	side.add_child(dock)
 	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 8)
-	side.add_child(bar)
+	bar.add_theme_constant_override("separation", 2)
+	dock.add_child(bar)
 	var specs := [
 		["menu", "Menu", _on_options_pressed],
 		["flip", "Flip", func(): board_view.flipped = not board_view.flipped; _refresh_all(false)],
@@ -1514,10 +1862,9 @@ func _build_game() -> void:
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		b.text = tr(labels[li])
-		b.add_theme_font_size_override("font_size", 13)
 		b.clip_text = true
 		li += 1
-		b.custom_minimum_size = Vector2(0, 68)
+		b.custom_minimum_size = Vector2(0, 64)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.tooltip_text = spec[1]
 		b.pressed.connect(spec[2])
@@ -1529,34 +1876,42 @@ func _build_game() -> void:
 			"Resign": resign_btn = b
 
 	# result overlay
-	result_panel = PanelContainer.new()
-	result_panel.add_theme_stylebox_override("panel", UI.box(Color("#262522f2"), 20, 24, 22))
-	result_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	result_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	result_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var rm := UI.modal(350)
+	result_panel = rm[0]
 	var rv := VBoxContainer.new()
 	rv.add_theme_constant_override("separation", 10)
-	result_panel.add_child(rv)
-	result_label = Label.new()
-	result_label.add_theme_font_size_override("font_size", 26)
+	rm[1].add_child(rv)
+	result_emblem = PanelContainer.new()
+	result_emblem.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	result_icon = UI.icon_rect("trophy", 56, UI.GOLD)
+	result_emblem.add_child(result_icon)
+	rv.add_child(result_emblem)
+	result_title = UI.label("", 32, UI.TEXT, 900)
+	result_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rv.add_child(result_title)
+	result_label = UI.label("", 18, UI.MUTED, 600)
 	result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	result_label.custom_minimum_size = Vector2(320, 0)
+	result_label.custom_minimum_size = Vector2(300, 0)
 	rv.add_child(result_label)
 	rematch_btn = _btn("Rematch", _on_rematch_pressed, true)
 	rv.add_child(rematch_btn)
-	rv.add_child(_btn("Copy PGN", func(): DisplayServer.clipboard_set(_pgn()); _toast(tr("PGN copied"))))
-	rv.add_child(_btn("Review game", func(): result_panel.hide()))
+	var rrow := HBoxContainer.new()
+	rrow.add_theme_constant_override("separation", 10)
+	for it in [["Review game", func(): result_panel.hide()], ["Copy PGN", func(): DisplayServer.clipboard_set(_pgn()); _toast(tr("PGN copied"))]]:
+		var rb := _btn(it[0], it[1])
+		rb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rrow.add_child(rb)
+	rv.add_child(rrow)
 	rv.add_child(_btn("Menu", _on_menu_pressed))
-	result_panel.hide()
 	add_child(result_panel)
 
 	toast_label = Label.new()
-	toast_label.add_theme_stylebox_override("normal", UI.box(Color("#000000d9"), 12, 18, 12))
+	toast_label.add_theme_stylebox_override("normal", UI.panel(Color("#232c44"), 14, 18, 10, Color(UI.GOLD, 0.5), 10))
 	toast_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	toast_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	toast_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	toast_label.offset_top = -90
+	toast_label.offset_top = -120
 	toast_label.visible = false
 	add_child(toast_label)
 	_build_options_panel()
@@ -1573,37 +1928,17 @@ func _build_game() -> void:
 
 
 func _build_options_panel() -> void:
-	opts_panel = PanelContainer.new()
-	opts_panel.add_theme_stylebox_override("panel", UI.box(Color("#262522f7"), 20, 24, 22))
-	opts_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	opts_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	opts_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var m := UI.modal(340)
+	opts_panel = m[0]
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
-	v.custom_minimum_size = Vector2(300, 0)
-	opts_panel.add_child(v)
-	var t := Label.new()
-	t.text = tr("Options")
-	t.add_theme_font_size_override("font_size", 24)
+	m[1].add_child(v)
+	var t := UI.label(tr("Options"), 24, UI.TEXT, 800)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
-	var toggles := [
-		["Premoves", premove_on, func(on): premove_on = on; _clear_premove(); _refresh_all(false); _save_settings()],
-		["Auto-queen", auto_queen, func(on): auto_queen = on; board_view.auto_queen = on; _save_settings()],
-		["Show legal moves", show_dots, func(on): show_dots = on; board_view.show_dots = on; board_view.queue_redraw(); _save_settings()],
-		["Sound", sound_on, func(on): sound_on = on; _save_settings()],
-		["Vibration", haptics_on, func(on): haptics_on = on; _save_settings()],
-	]
-	for tg in toggles:
-		var cb := CheckButton.new()
-		cb.text = tr(tg[0])
-		cb.button_pressed = tg[1]
-		cb.custom_minimum_size = Vector2(0, 52)
-		cb.toggled.connect(tg[2])
-		v.add_child(cb)
+	_add_toggles(v, true)
 	v.add_child(_btn(tr("Leave game"), func(): opts_panel.hide(); _on_menu_pressed()))
 	v.add_child(_btn(tr("Close"), func(): opts_panel.hide(), true))
-	opts_panel.hide()
 	add_child(opts_panel)
 
 
@@ -1655,7 +1990,10 @@ func _relayout() -> void:
 	var m := 0.0 if portrait else 14.0
 	_set_margins(game_root, m, top, m, bottom)
 	for r in screen_roots:
-		_set_margins(r, 16.0, top + 8.0, 16.0, bottom + 8.0)
+		var has_nav: bool = r == menu_root or r == games_root or r == settings_root
+		_set_margins(r, 16.0, top + 8.0, 16.0, bottom + (88.0 if has_nav else 8.0))
+	if nav_bar:
+		nav_bar.offset_bottom = -bottom
 	_set_margins(side_wrap, 12.0 if portrait else 0.0, 0.0, 12.0 if portrait else 0.0, 0.0)
 	var want_compact := portrait or lsz.y < 820.0
 	if want_compact != compact:
@@ -1702,8 +2040,7 @@ func _start_cpu() -> void:
 	_save_settings()
 	cpu_level = level_opt.selected
 	var color := _chosen_color()
-	var lname: String = tr(["Beginner", "Casual", "Strong"][cpu_level])
-	var comp := "%s (%s)" % [tr("Computer"), lname]
+	var comp: String = BOTS[cpu_level][0]
 	names = [player_name, comp] if color == W else [comp, player_name]
 	var tc := _selected_time()
 	cur_cat = time_category(tc[1], tc[2])
@@ -1947,7 +2284,6 @@ func _finish(code: String, headline: String) -> void:
 	game_active = false
 	_clear_premove()
 	result_code = code
-	result_label.text = headline
 	result_panel.show()
 	if mode == "net" and Net.is_host and not Net.spec_peers.is_empty():
 		Net.send_spec({"t": "spec_end", "code": code, "headline": headline})
@@ -1962,8 +2298,38 @@ func _finish(code: String, headline: String) -> void:
 		won = code != "1/2-1/2"
 		lost = false
 	_sfx("win" if won else ("lose" if lost else "draw"))
+	rating_note = ""
 	_update_local_rating(code)
+	_record_game(code)
+	_show_result(code, headline, won, lost)
 	_refresh_all(false)
+
+
+func _show_result(code: String, headline: String, won: bool, lost: bool) -> void:
+	var title := "Game over"
+	var icon := "flag"
+	var col := UI.MUTED
+	if code == "1/2-1/2":
+		title = "Draw"
+		icon = "half"
+		col = UI.BLUE
+	elif mode in ["local", "net", "spectate"] and code != "*":
+		title = "White wins" if code == "1-0" else "Black wins"
+		icon = "trophy"
+		col = UI.GOLD
+	elif won:
+		title = "Victory!"
+		icon = "trophy"
+		col = UI.GOLD
+	elif lost:
+		title = "Defeat"
+		col = UI.RED
+	result_title.text = tr(title)
+	result_title.add_theme_color_override("font_color", col if code != "*" else UI.TEXT)
+	result_icon.texture = UI.icon(icon)
+	result_icon.modulate = col
+	result_emblem.add_theme_stylebox_override("panel", UI.box(Color(col, 0.15), 40, 16, 16))
+	result_label.text = headline if rating_note == "" else "%s\n%s" % [headline, rating_note]
 
 
 static func time_category(base: int, inc: int) -> String:
@@ -2007,10 +2373,12 @@ func _update_local_rating(code: String) -> void:
 	var cat := cur_cat
 	var opp: int = CPU_RATING[cpu_level]
 	var delta := elo_delta(local_ratings[cat], opp, score, local_games[cat])
+	var before_r: int = local_ratings[cat]
 	local_ratings[cat] = maxi(100, local_ratings[cat] + delta)
 	local_games[cat] += 1
 	_save_settings()
 	result_label.text += "\n%s %s: %d (%s%d)" % [tr(cat.capitalize()), tr("rating"), local_ratings[cat], "+" if delta >= 0 else "", delta]
+	rating_note = "%s: %d (%+d)" % [tr(cat.capitalize()), local_ratings[cat], local_ratings[cat] - before_r]
 
 
 func _refresh_setup_preview() -> void:
@@ -2164,17 +2532,19 @@ func _build_online() -> void:
 		hr.layout_direction = Control.LAYOUT_DIRECTION_LTR
 		head.add_child(hr)
 		online_cat_lbls[cat[0]] = hr
-		online_tc_box.add_child(head)
+		var cbox := _group(online_tc_box, "")
+		cbox.add_child(head)
 		var g := GridContainer.new()
 		g.columns = 3
 		g.add_theme_constant_override("h_separation", 10)
 		for tc in cat[2]:
 			var b := _btn(tc[2], func(): _online_queue(tc[0], tc[1]))
+			b.text_direction = Control.TEXT_DIRECTION_LTR
 			b.custom_minimum_size = Vector2(0, 64)
 			b.add_theme_font_size_override("font_size", 22)
 			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			g.add_child(b)
-		online_tc_box.add_child(g)
+		cbox.add_child(g)
 	v.add_child(online_tc_box)
 	online_cancel = _btn("Cancel search", func():
 		online.send({"t": "cancel"}))
@@ -2569,7 +2939,7 @@ func _show_profile(i: int) -> void:
 	var idx := ChessBoard.ci(color)
 	var pr := _profile_for(color)
 	if mode == "cpu" and color != my_color:
-		prof_av.texture = UI.icon("computer")
+		prof_av.texture = load("res://assets/avatars/a%d.png" % BOTS[cpu_level][2])
 	else:
 		var t := _tex_from_b64(str(pr["ph"]))
 		prof_av.texture = t if t else load("res://assets/avatars/a%d.png" % maxi(int(pr["av"]), 1))
@@ -2587,15 +2957,11 @@ func _show_profile(i: int) -> void:
 
 
 func _build_profile_panel() -> void:
-	prof_panel = PanelContainer.new()
-	prof_panel.add_theme_stylebox_override("panel", UI.box(Color("#262522fa"), 20, 24, 22))
-	prof_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	prof_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	prof_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var m := UI.modal(320)
+	prof_panel = m[0]
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
-	v.custom_minimum_size = Vector2(280, 0)
-	prof_panel.add_child(v)
+	m[1].add_child(v)
 	prof_av = TextureRect.new()
 	prof_av.custom_minimum_size = Vector2(120, 120)
 	prof_av.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -2611,7 +2977,6 @@ func _build_profile_panel() -> void:
 	prof_info.add_theme_color_override("font_color", UI.MUTED)
 	v.add_child(prof_info)
 	v.add_child(_btn(tr("Close"), func(): prof_panel.hide(), true))
-	prof_panel.hide()
 	add_child(prof_panel)
 
 
@@ -2631,16 +2996,21 @@ func _refresh_cards() -> void:
 			var ptex := _tex_from_b64(str(pr["ph"]))
 			avt.texture = ptex if ptex else load("res://assets/avatars/a%d.png" % int(pr["av"]))
 			avt.modulate = Color.WHITE
-			avt.custom_minimum_size = Vector2(40, 40)
+			avt.custom_minimum_size = Vector2(44, 44)
 			avt.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			avt.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-			avp.add_theme_stylebox_override("panel", UI.box(Color.TRANSPARENT, 20, 0, 0))
+			avp.add_theme_stylebox_override("panel", UI.box(Color.TRANSPARENT, 12, 0, 0))
 			avp.clip_contents = true
 		else:
 			avt.texture = UI.icon("computer" if is_cpu else "person")
 			avt.modulate = UI.MUTED
 			avt.custom_minimum_size = Vector2(26, 26)
-			avp.add_theme_stylebox_override("panel", UI.box(UI.RAISED, 10, 8, 8))
+			avp.add_theme_stylebox_override("panel", UI.box(UI.RAISED, 12, 9, 9))
+		if is_cpu:
+			avt.texture = load("res://assets/avatars/a%d.png" % BOTS[cpu_level][2])
+			avt.modulate = Color.WHITE
+			avt.custom_minimum_size = Vector2(44, 44)
+			avp.add_theme_stylebox_override("panel", UI.box(Color.TRANSPARENT, 12, 0, 0))
 		var cc: String = str(pr["cc"])
 		var fl: TextureRect = cards[i]["flag"]
 		fl.visible = cc != "" and ResourceLoader.exists("res://assets/flags/%s.png" % cc)
@@ -2669,12 +3039,17 @@ func _update_clocks() -> void:
 		if not card.has("color"):
 			continue
 		var color: int = card["color"]
-		var running: bool = game_active and board.turn == color and sans.size() >= 2 and base_s > 0
+		var turn: bool = game_active and board.turn == color
+		var running: bool = turn and sans.size() >= 2 and base_s > 0
 		card["clock"].text = _fmt_clock(clock[ChessBoard.ci(color)])
+		var low: bool = running and clock[ChessBoard.ci(color)] < 20000.0
 		var cp: PanelContainer = card["clock_panel"]
 		cp.visible = base_s > 0
-		cp.add_theme_stylebox_override("panel", UI.box(Color("#ffffff") if running else Color("#262522"), 10, 12, 6))
-		card["clock"].add_theme_color_override("font_color", Color("#262522") if running else Color("#c3c2c1"))
+		cp.add_theme_stylebox_override("panel", UI.box((UI.RED if low else UI.GOLD) if running else Color("#0f1424"), 12, 10, 2))
+		card["clock"].add_theme_color_override("font_color", UI.INK if running else Color("#aab4cc"))
+		if card.get("turn") != turn:
+			card["turn"] = turn
+			card["panel"].add_theme_stylebox_override("panel", _card_style(turn))
 
 
 const PIECE_PTS := {"p": 1, "n": 3, "b": 3, "r": 5, "q": 9}

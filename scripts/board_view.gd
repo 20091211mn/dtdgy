@@ -28,6 +28,11 @@ const CLS_STYLE := {
 const PROMO_ORDER := [5, 2, 4, 3]
 
 const THEMES := {
+	"royal": ["#e4e8f3", "#6d7fae"],
+	"emerald": ["#eceed4", "#4c8a68"],
+	"walnut": ["#e9d1a6", "#8a5a38"],
+	"graphite": ["#d5dae3", "#616b80"],
+	"rose": ["#f3e1dc", "#b5737a"],
 	"wood": ["#ecd7b2", "#a97c50"],
 	"green": ["#ebecd0", "#739552"],
 	"brown": ["#f0d9b5", "#b58863"],
@@ -35,8 +40,8 @@ const THEMES := {
 	"purple": ["#efefef", "#8877b7"],
 }
 
-var light_color := Color("#ecd7b2")
-var dark_color := Color("#a97c50")
+var light_color := Color("#e4e8f3")
+var dark_color := Color("#6d7fae")
 var last_move_color := Color(1.0, 1.0, 0.2, 0.5)
 
 var flipped := false
