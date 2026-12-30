@@ -112,6 +112,14 @@ func _process(delta: float) -> bool:
 			main._apply_move(main.board.move_from_uci("e7e5"), true)
 			main._run_premove()
 			check(main.sans.size() == 3 and main.sans[2] == "Nf3", "premove executed: " + str(main.sans))
+			main.board.load_fen("8/P7/8/8/8/8/k6K/8 w - - 0 1")
+			main.my_color = main.W
+			main.board_view.auto_queen = true
+			main.board_view.snap = main.board.sq.duplicate()
+			var got_promo := [-1]
+			main.board_view.move_requested.connect(func(_f, _t, pr): got_promo[0] = pr)
+			main.board_view._attempt(48, 56)
+			check(got_promo[0] == 5, "auto-queen promotes to queen: " + str(got_promo[0]))
 			main.game_active = false
 			main.jobs.clear()
 			drain = true

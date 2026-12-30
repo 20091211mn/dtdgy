@@ -136,6 +136,8 @@ const AR := {
 	"Connected. Waiting for the game...": "تم الاتصال. بانتظار المباراة...",
 	"No game is being played on this host right now.": "لا توجد مباراة جارية عند هذا المضيف الآن.",
 	"Game ended": "انتهت المباراة",
+	"Auto-queen": "ترقية تلقائية إلى وزير",
+	"Show legal moves": "إظهار النقلات الممكنة",
 	"Premoves": "النقلات المسبقة",
 	"Leave game": "مغادرة المباراة",
 	"Close": "إغلاق",

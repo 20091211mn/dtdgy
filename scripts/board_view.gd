@@ -42,6 +42,8 @@ var last_move_color := Color(1.0, 1.0, 0.2, 0.5)
 var flipped := false
 var interactive := false
 var premove_from := -1
+var show_dots := true
+var auto_queen := false
 var premove_to := -1
 var legal_from: Callable   # (from_sq: int) -> PackedInt32Array of legal moves
 var can_pick: Callable     # (sq: int) -> bool
@@ -292,7 +294,7 @@ func _draw() -> void:
 		draw_colored_polygon(PackedVector2Array([tip, base + side * cell * 0.22, base - side * cell * 0.22]), col)
 
 	# legal-move hints
-	for t in targets:
+	for t in (targets if show_dots else {}):
 		var c := _sq_rect(t).get_center()
 		if snap[t] != 0:
 			draw_arc(c, cell * 0.45, 0.0, TAU, 40, Color(0, 0, 0, 0.16), cell * 0.09, true)
@@ -403,6 +405,10 @@ func _attempt(from: int, to: int) -> void:
 		if ((m >> 6) & 63) == to and ((m >> 12) & 7) != 0:
 			needs_promo = true
 			break
+	if needs_promo and auto_queen:
+		clear_selection()
+		move_requested.emit(from, to, 5)
+		return
 	if needs_promo:
 		promo_active = true
 		promo_from = from

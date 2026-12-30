@@ -30,6 +30,20 @@ var cur_cat := "rapid"
 var setup_preview: Label
 var opp_prof := {}
 var net_opp := {}
+
+
+## Profile data from the other device is untrusted: cap sizes and types.
+func _clean_prof(d: Dictionary) -> Dictionary:
+	var ph := str(d.get("ph", ""))
+	if ph.length() > 24000:
+		ph = ""
+	var cc := str(d.get("cc", "")).to_lower().left(2)
+	return {"av": clampi(int(d.get("av", 0)), 0, 12), "cc": cc, "ph": ph}
+
+
+func _clean_name(n: String, fallback: String) -> String:
+	n = n.strip_edges().left(20)
+	return fallback if n == "" else n
 var join_spectate := false
 var spectate_src := ""
 var live_list: ItemList
@@ -46,6 +60,8 @@ const PHOTO_PATH := "user://photo.jpg"
 var bt_perm_asked := false
 var sound_on := true
 var premove_on := false
+var auto_queen := false
+var show_dots := true
 var pm_from := -1
 var pm_to := -1
 var pm_promo := 0
@@ -168,6 +184,8 @@ func _ready() -> void:
 		sound_on = bool(cfg.get_value("main", "sound_on", true))
 		haptics_on = bool(cfg.get_value("main", "haptics", true))
 		premove_on = bool(cfg.get_value("main", "premove", false))
+		auto_queen = bool(cfg.get_value("main", "auto_queen", false))
+		show_dots = bool(cfg.get_value("main", "show_dots", true))
 		piece_set = str(cfg.get_value("main", "piece_set", ""))
 		I18n.set_language(str(cfg.get_value("main", "lang", I18n.default_language())))
 	if FileAccess.file_exists(PHOTO_PATH):
@@ -301,6 +319,8 @@ func _save_settings() -> void:
 		cfg.set_value("main", "haptics", haptics_on)
 	cfg.set_value("main", "piece_set", piece_set)
 	cfg.set_value("main", "premove", premove_on)
+	cfg.set_value("main", "auto_queen", auto_queen)
+	cfg.set_value("main", "show_dots", show_dots)
 	cfg.save(SETTINGS)
 
 
@@ -1222,13 +1242,13 @@ func _on_net_message(d: Dictionary) -> void:
 				_finish(str(d.get("code", "*")), str(d.get("headline", "")))
 		"hello":
 			if Net.is_host:
-				net_opp = {"av": int(d.get("av", 0)), "cc": str(d.get("cc", "")), "ph": str(d.get("ph", ""))}
-				_host_start(str(d.get("name", "Guest")), int(host_params["color"]))
+				net_opp = _clean_prof(d)
+				_host_start(_clean_name(str(d.get("name", "")), "Guest"), int(host_params["color"]))
 		"start":
 			var host_color := int(d.get("host_color", W))
 			var my := -host_color
-			net_opp = {"av": int(d.get("av", 0)), "cc": str(d.get("cc", "")), "ph": str(d.get("ph", ""))}
-			var host_name := str(d.get("name", "Host"))
+			net_opp = _clean_prof(d)
+			var host_name := _clean_name(str(d.get("name", "")), "Host")
 			var guest_name := str(d.get("guest", player_name))
 			names = [host_name if host_color == W else guest_name, host_name if host_color == B else guest_name]
 			_start_game("net", my, int(d.get("base", 600)), int(d.get("inc", 0)))
@@ -1277,8 +1297,8 @@ func _spec_sync_msg() -> Dictionary:
 func _spec_start(d: Dictionary) -> void:
 	spectate_src = "lan"
 	opp_prof = {"wav": int(d.get("wav", 0)), "bav": int(d.get("bav", 0)), "wcc": str(d.get("wcc", "")),
-		"bcc": str(d.get("bcc", "")), "wph": str(d.get("wph", "")), "bph": str(d.get("bph", ""))}
-	names = [str(d.get("white", "?")), str(d.get("black", "?"))]
+		"bcc": str(d.get("bcc", "")), "wph": str(d.get("wph", "")).left(24000), "bph": str(d.get("bph", "")).left(24000)}
+	names = [_clean_name(str(d.get("white", "")), "?"), _clean_name(str(d.get("black", "")), "?")]
 	_start_game("spectate", W, int(d.get("base", 0)), int(d.get("inc", 0)))
 	for u in d.get("moves", []):
 		var m := board.move_from_uci(str(u))
@@ -1540,6 +1560,8 @@ func _build_game() -> void:
 	toast_label.visible = false
 	add_child(toast_label)
 	_build_options_panel()
+	board_view.auto_queen = auto_queen
+	board_view.show_dots = show_dots
 	_build_profile_panel()
 	for ci2 in 2:
 		var pnl: PanelContainer = cards[ci2]["panel"]
@@ -1567,6 +1589,8 @@ func _build_options_panel() -> void:
 	v.add_child(t)
 	var toggles := [
 		["Premoves", premove_on, func(on): premove_on = on; _clear_premove(); _refresh_all(false); _save_settings()],
+		["Auto-queen", auto_queen, func(on): auto_queen = on; board_view.auto_queen = on; _save_settings()],
+		["Show legal moves", show_dots, func(on): show_dots = on; board_view.show_dots = on; board_view.queue_redraw(); _save_settings()],
 		["Sound", sound_on, func(on): sound_on = on; _save_settings()],
 		["Vibration", haptics_on, func(on): haptics_on = on; _save_settings()],
 	]
@@ -2534,7 +2558,7 @@ func _profile_for(color: int) -> Dictionary:
 		var av := int(opp_prof.get(pk + "av", 0))
 		var ph := str(opp_prof.get(pk + "ph", ""))
 		if av >= 1 or ph != "":
-			return {"human": true, "av": maxi(av, 1), "ph": ph, "cc": str(opp_prof.get(pk + "cc", ""))}
+			return {"human": true, "av": clampi(av, 1, 12), "ph": ph, "cc": str(opp_prof.get(pk + "cc", ""))}
 	return {"human": false, "av": 0, "ph": "", "cc": ""}
 
 
