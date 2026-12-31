@@ -10,6 +10,22 @@ func _shot(name: String) -> void:
 	await _f()
 	await RenderingServer.frame_post_draw
 	root.get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, name])
+	_report(name, main)
+
+
+## Lists controls that stick out of the window (vertically only outside scroll views).
+func _report(name: String, n: Node, in_scroll := false) -> void:
+	if n is Control:
+		var c := n as Control
+		if not c.visible:
+			return
+		var r := c.get_global_rect()
+		var v := c.get_viewport_rect().size
+		if r.size.x > 0 and (r.position.x < -2 or r.end.x > v.x + 2 or (not in_scroll and r.end.y > v.y + 2)):
+			print("OVERFLOW ", name, " ", c.get_class(), " ", r, " view ", v, " ", c.get("text") if c.get("text") != null else "")
+			return
+	for k in n.get_children():
+		_report(name, k, in_scroll or n is ScrollContainer)
 
 func _initialize() -> void:
 	_run()
@@ -50,6 +66,9 @@ func _run() -> void:
 	main._on_options_pressed()
 	await _shot("6_options")
 	main.opts_panel.hide()
+	main.names = ["عبدالرحمن المبارك ٢", "abcdefghijklmnopqrst (1234)"]
+	main._refresh_cards()
+	await _shot("5b_longnames")
 	main._finish("1-0", "كش مات")
 	await _shot("7_result")
 	main._show("online")

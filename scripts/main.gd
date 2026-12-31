@@ -154,6 +154,8 @@ var cards: Array = []        # [top, bottom] card dictionaries
 var move_list: RichTextLabel
 var move_strip: RichTextLabel
 var side_spacer: Control
+var portrait_ui := false
+var _review_shown := false
 var bar_buttons: Array = []
 var info_label: RichTextLabel
 var review_label: RichTextLabel
@@ -179,7 +181,35 @@ var sounds := {}
 var players: Array = []
 
 
+## A finger that starts on a button or card inside a scrolling screen must be able
+## to scroll it: pass the touch up to the ScrollContainer, which then cancels the
+## press once the finger has moved past the dead zone.
+func _make_touch_friendly(n: Node) -> void:
+	if n is ScrollContainer:
+		(n as ScrollContainer).scroll_deadzone = 16
+	if n is OptionButton:
+		(n as OptionButton).action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
+	if not n is Control or n is ScrollBar or n is ItemList or n is TextEdit:
+		return
+	if n is RichTextLabel and (n as RichTextLabel).scroll_active:
+		return
+	var p := n.get_parent()
+	while p != null and p != self:
+		if p is ScrollContainer:
+			var c := n as Control
+			if c.mouse_filter == Control.MOUSE_FILTER_STOP:
+				c.mouse_filter = Control.MOUSE_FILTER_PASS
+			return
+		p = p.get_parent()
+
+
+func _exit_tree() -> void:
+	if get_tree().node_added.is_connected(_make_touch_friendly):
+		get_tree().node_added.disconnect(_make_touch_friendly)
+
+
 func _ready() -> void:
+	get_tree().node_added.connect(_make_touch_friendly)
 	I18n.install()
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS) == OK:
@@ -1697,6 +1727,9 @@ func _make_card() -> Dictionary:
 	nrow.add_theme_constant_override("separation", 8)
 	nbox.add_child(nrow)
 	var nm := UI.label("", 19, UI.TEXT, 800)
+	nm.clip_text = true
+	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	nrow.add_child(nm)
 	var rt := UI.label("", 15, UI.MUTED)
 	nrow.add_child(rt)
@@ -1922,7 +1955,8 @@ func _build_game() -> void:
 		var pnl: PanelContainer = cards[ci2]["panel"]
 		pnl.mouse_filter = Control.MOUSE_FILTER_STOP
 		pnl.gui_input.connect(func(ev: InputEvent):
-			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			if ev is InputEventMouseButton and not ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT \
+					and Rect2(Vector2.ZERO, pnl.size).has_point(ev.position):
 				_show_profile(ci2))
 	game_root.visible = false
 
@@ -1970,7 +2004,7 @@ func _relayout() -> void:
 	var win := get_window()
 	var px := Vector2(win.size)
 	var mobile := _is_mobile()
-	var sc := clampf(minf(px.x, px.y) / (480.0 if mobile else 700.0), 1.0, 4.0)
+	var sc := clampf(minf(px.x, px.y) / (480.0 if mobile else 700.0), 0.5 if mobile else 1.0, 4.0)
 	if absf(win.content_scale_factor - sc) > 0.02:
 		win.content_scale_factor = sc
 	var lsz := px / sc                      # logical size after scaling
@@ -2002,11 +2036,13 @@ func _relayout() -> void:
 			_refresh_review()
 	game_box.vertical = portrait
 	move_strip.visible = portrait
-	move_list.visible = not (compact and review_label.visible)
-	side_spacer.size_flags_vertical = Control.SIZE_FILL
+	portrait_ui = portrait
 	board_area.size_flags_vertical = Control.SIZE_FILL
+	_layout_side(_review_shown, false)
 	if portrait:
-		var avail := lsz.x
+		# keep the board small enough that the clocks and the button dock stay on screen
+		var reserved := 325.0 + (150.0 if _review_shown else 0.0)
+		var avail := clampf(lsz.y - top - bottom - reserved, 240.0, lsz.x)
 		board_area.custom_minimum_size = Vector2(0, avail)
 		board_col.custom_minimum_size = Vector2.ZERO
 		board_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2023,6 +2059,30 @@ func _relayout() -> void:
 		side_wrap.custom_minimum_size = Vector2(360, 0)
 		side_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		side_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+
+## In portrait the move strip replaces the move list, and the review panel takes
+## whatever height is left so that the button dock is never pushed off screen.
+func _layout_side(review: bool, resize := true) -> void:
+	var changed := review != _review_shown
+	_review_shown = review
+	if portrait_ui:
+		move_list.visible = false
+		side_spacer.visible = false
+		review_scroll.custom_minimum_size = Vector2.ZERO
+		review_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	else:
+		move_list.visible = not (compact and review)
+		side_spacer.visible = true
+		review_scroll.custom_minimum_size = Vector2(0, 100)
+		review_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL if review else Control.SIZE_FILL
+	# on a phone the explanation of the current move comes first, the graph after it
+	var box := info_label.get_parent()
+	var order: Array = [info_label, eval_graph, review_label] if portrait_ui else [eval_graph, review_label, info_label]
+	for i in order.size():
+		box.move_child(order[i], i)
+	if changed and resize:
+		_relayout.call_deferred()
 
 
 # ================================================================ starting games
@@ -2871,13 +2931,11 @@ func _refresh_review() -> void:
 	if n[0] + n[1] == 0 or game_active:
 		review_label.visible = false
 		eval_graph.visible = false
-		review_scroll.size_flags_vertical = Control.SIZE_FILL
-		move_list.visible = true
+		_layout_side(false)
 		return
 	review_label.visible = true
 	eval_graph.visible = true
-	review_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	move_list.visible = not compact
+	_layout_side(true)
 	eval_graph.set_data(evals, view_ply)
 	var acc := []
 	for si in 2:
